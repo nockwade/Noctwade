@@ -71,11 +71,11 @@ data class GeneratorSettings(
     val httpProxyBypassDomains: List<String> = emptyList(),
 
     // ---- dns (SettingsRepo.h:179-197, :296); the RouteDns members come from RouteDns::Current
-    /** remote_dns (desktop address syntax, see DnsServers.buildDnsObj). */
+    /** remote_dns: comma-separated addresses in the desktop syntax (DnsServers.splitDnsAddresses, buildDnsObj). */
     val remoteDns: String = "https://8.8.8.8/dns-query",
     /** remote_dns_disable_ipv6. */
     val remoteDnsDisableIpv6: Boolean = false,
-    /** direct_dns. */
+    /** direct_dns, the same syntax. */
     val directDns: String = "localhost",
     /** core_box_underlying_dns: the dns-local server, "" means "local". */
     val underlyingDns: String = "",
@@ -107,12 +107,14 @@ data class GeneratorSettings(
     val resolveDomainStrategy: String = "",
     /** ruleset_mirror (SettingsRepo.h:201): the jsDelivr mirror of srslist rule-sets, 0 = GitHub itself. */
     val rulesetMirror: Int = 1,
-    /** adblock_enable (SettingsRepo.h:217): the adblock rule-set and its reject rule. */
+    /** adblock_enable (SettingsRepo.h:217): the adblock rule-set, its reject rule and its empty HTTPS-record DNS answer. */
     val adblockEnable: Boolean = false,
     /** enable_dns_routing (SettingsRepo.h:189): DNS rules for the route profile's direct and proxy sites. */
     val enableDnsRouting: Boolean = true,
     /** enable_tun_routing (SettingsRepo.h:222): the route profile's direct ip_cidr values bypass the tun. */
     val enableTunRouting: Boolean = false,
+    /** kill_switch: keeps the direct ip_cidr values in the tun even with [enableTunRouting]. */
+    val killSwitch: Boolean = false,
     /** enable_stats (SettingsRepo.h:118): route.find_process and the api service. */
     val trafficStats: Boolean = true,
     /**
@@ -142,9 +144,11 @@ data class GeneratorSettings(
     /** direct_test_url: the selector's direct connectivity probe; "" omits it. */
     val directTestUrl: String = "",
 
+    // ---- exit (SettingsValues.h exit_through)
+    /** exit_through: what proxied traffic finally leaves through. */
+    val exitThrough: ExitThrough = ExitThrough.SERVER,
+
     // ---- warp (SettingsRepo.h:252-267), the built-in WARP hop of WarpHop
-    /** enable_warp. */
-    val enableWarp: Boolean = false,
     /** warp_mode: "wireguard", "amnezia" (the WireGuard identity as AmneziaWG) or "masque". */
     val warpMode: String = "wireguard",
     /** warp_ep, warp_private_key, warp_public_key, warp_ifc_addrs, warp_reserved (decimal strings). */
@@ -170,6 +174,8 @@ data class GeneratorSettings(
      * ([ConfigGenerator.EMPTY_RULE_SET_PATH]) and downloads through `proxy`; DNS rules leave rule-sets out.
      */
     val deferRuleSets: Boolean = false,
+    /** Tags of the rule-sets the app bundles and has unpacked ([ConfigGenerator.BUNDLED_RULE_SET_DIR]). */
+    val bundledRuleSets: Set<String> = emptySet(),
 ) {
     /** The mixed inbound's `listen`: inbound_address as stored. */
     val mixedListen: String get() = inboundAddress
@@ -186,5 +192,20 @@ data class GeneratorSettings(
         @JvmStatic
         fun splitLines(text: String): List<String> =
             text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+    }
+}
+
+/**
+ * Configs::ExitThrough (ExitThrough.h): the stored [value] and the synthetic profile id each exit's traffic is counted
+ * under; every exit but [SERVER] wraps the selected profile. [displayName] is a proper name, never translated.
+ */
+enum class ExitThrough(val value: String, val profileId: Long, val displayName: String) {
+    SERVER("server", 0L, ""),
+    WARP("warp", WarpHop.PROFILE_ID, "Cloudflare WARP");
+
+    companion object {
+        /** Unknown values, and none, read as [SERVER]. */
+        @JvmStatic
+        fun of(value: String?): ExitThrough = entries.firstOrNull { it.value == value } ?: SERVER
     }
 }

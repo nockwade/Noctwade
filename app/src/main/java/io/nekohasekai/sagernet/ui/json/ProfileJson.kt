@@ -16,9 +16,9 @@ object ProfileJson {
 
     /** Root keys of the stored forms (the types' exportToJson) that sing-box does not have. */
     private val THRONE_KEYS = mapOf(
-        "hysteria" to rootKeys("recv_window_conn", "recv_window", "disable_mtu_discovery"),
         "socks" to rootKeys("uot"),
         "openconnect" to rootKeys("only_advertised_routes", "otp_profile_id", "server_path", "tunnel_dns"),
+        "ikev2" to rootKeys("auth", "only_advertised_routes", "tunnel_dns"),
         "openvpn" to rootKeys("only_advertised_routes", "otp_profile_id", "tunnel_dns"),
     )
 
@@ -41,7 +41,7 @@ object ProfileJson {
 
     fun relaxations(outbound: Outbound) = JsonRelaxations(
         extraKeys = TLS_KEYS + (THRONE_KEYS[outbound.type] ?: emptyList()),
-        typeAliases = mapOf("openvpn" to "openvpn-client"),
+        typeAliases = mapOf("openvpn" to "openvpn-client", "ikev2" to "ikev2-client"),
         unknownKeysAsWarnings = true,
     )
 }

@@ -2,11 +2,14 @@ package io.nekohasekai.sagernet.outbound.config
 
 import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.common.relaxXrayTcpKeepAlive
 import io.nekohasekai.sagernet.outbound.common.setXrayDialerProxy
 import io.nekohasekai.sagernet.outbound.common.useXraySystemCA
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.json.jsonObjectOf
+import io.nekohasekai.sagernet.outbound.types.AutoSelector
+import io.nekohasekai.sagernet.outbound.types.Custom
 import io.nekohasekai.sagernet.outbound.types.Socks
 
 /** ChainBuildRequest (generate.cpp:1413-1428). */
@@ -21,11 +24,17 @@ internal class ChainRequest(
     val singToXrayPort: Int = -1,
     val xrayToSingPort: Int = -1,
     val xrayFullConfigPort: Int = -1,
-    /** Drops the user's own inbounds from a custom Xray full config (siblings would repeat the ports). */
-    val soleXrayInbound: Boolean = false,
+    /**
+     * A custom Xray full config that ends the chain runs beside other Xray instances: it goes to
+     * [BuildState.xrayFullConfigs] instead of the single Xray slot, without what would clash with another instance.
+     */
+    val sideXrayInstance: Boolean = false,
     /** Hop 0 is the WARP hop: it becomes `proxy` dialing through hop 1, which becomes `warp-bypass`. */
     val warpWrap: Boolean = false,
     val origin: HopOrigin = HopOrigin.NONE,
+    /** The directly dialed hop detours here instead; an Xray one is bridged back into sing-box for it. */
+    val tailDetour: String = "",
+    val tailResolvesViaDns: Boolean = false,
 )
 
 /** A group whose landing / front proxy a chain carries, by name. */
@@ -49,12 +58,24 @@ internal class HopChainOptions(
     val startSuffix: Int = 0,
     val markIngress: Boolean = false,
     val warpWrap: Boolean = false,
+    /** The last hop's detour, an outbound built outside this chain. */
+    val tailDetour: String = "",
+    val tailResolvesViaDns: Boolean = false,
 )
 
 /** memberBridges (generate.cpp:1563-1574): the loopback bridges one auto-selector member chain will create. */
 internal class MemberBridges(val singToXray: Boolean, val xrayToSing: Boolean, val xrayFullConfig: Boolean) {
     val count: Int get() = (if (singToXray) 1 else 0) + (if (xrayToSing) 1 else 0) + (if (xrayFullConfig) 1 else 0)
 }
+
+/** The top-level keys of a side instance's config that would clash with another Xray instance, lower-cased. */
+private val SIDE_INSTANCE_ISOLATED_KEYS = setOf("inbounds", "api", "metrics", "reverse", "env", "geodata")
+
+/** The endpoint types whose switch (the key) opens a TUN device of their own, as the pinned core's options name it. */
+private val SYSTEM_STACK_ENDPOINTS = mapOf(
+    "wireguard" to "system", "openvpn-client" to "system", "openvpn-server" to "system", "openconnect" to "system",
+    "ikev2-client" to "system", "ikev2-server" to "system", "masque" to "system", "masque-client" to "system", "masque-server" to "system", "tailscale" to "system_interface",
+)
 
 /** chainScan (generate.cpp:1204-1213). */
 private class ChainScan {
@@ -105,8 +126,9 @@ internal class ChainBuilder(
     fun usesXrayCore(outbound: Outbound): Boolean = outbound.isXray() || outbound.isXrayFullConfig()
 
     /**
-     * proxyPathUsesXray (:434-454): a chain when any hop does, an auto-selector when any member of its build does
-     * ([selectorBuild], the plan's build list), otherwise the profile itself.
+     * proxyPathUsesXray (:434-454): a chain when any hop does (its auto-selector hop as below), an auto-selector when
+     * any member of its build does ([selectorBuild], the plan's build list of the started or the hop selector),
+     * otherwise the profile itself.
      */
     fun proxyPathUsesXray(outbound: Outbound, selectorBuild: List<Long> = emptyList()): Boolean {
         val ids = when (outbound.type) {
@@ -116,13 +138,25 @@ internal class ChainBuilder(
         }
         for (id in ids) {
             val hop = profiles.get(id) ?: continue
-            if (usesXrayCore(hop)) return true
+            if (if (hop.type == "autoselector") proxyPathUsesXray(hop, selectorBuild) else usesXrayCore(hop)) return true
         }
         return false
     }
 
-    /** bridgesFor (:1576-1592), counted like [resolveHops] counts, so the pre-reserved ports line up with the chain. */
-    fun bridgesFor(hopIds: List<Long>): MemberBridges {
+    /** chainSelectorHop (generate.cpp): the id and selector of a chain's first auto-selector hop, null when it has none. */
+    fun selectorHop(outbound: Outbound): Pair<Long, AutoSelector>? {
+        for (id in TypeAccess.chainHops(outbound)) {
+            val hop = profiles.get(id) as? AutoSelector ?: continue
+            return id to hop
+        }
+        return null
+    }
+
+    /**
+     * bridgesFor (:1576-1592), counted like [resolveHops] counts, so the pre-reserved ports line up with the chain;
+     * [tailIntoSing] when the directly dialed hop detours into a sing-box outbound (the selector's upstream).
+     */
+    fun bridgesFor(hopIds: List<Long>, tailIntoSing: Boolean = false): MemberBridges {
         var singToXray = false
         var xrayToSing = false
         var xrayFullConfig = false
@@ -135,7 +169,23 @@ internal class ChainBuilder(
             if (!xray && inXray) xrayToSing = true
             inXray = xray
         }
+        if (tailIntoSing && inXray) xrayToSing = true
         return MemberBridges(singToXray, xrayToSing, xrayFullConfig)
+    }
+
+    /** fitsBeforeUpstream (generate.cpp): [resolveHops]' budget with the shared upstream counted as one more sing-box hop. */
+    fun fitsBeforeUpstream(hopIds: List<Long>): Boolean {
+        var transitions = 0
+        var inXray = false
+        for (id in hopIds) {
+            val hop = profiles.get(id) ?: return false
+            if (hop.isXrayFullConfig() || hop.isExtraCore()) return false
+            val xray = hop.isXray()
+            if (xray != inXray) transitions++
+            inXray = xray
+        }
+        if (inXray) transitions++
+        return transitions <= 2
     }
 
     /** unwrapChain (:1296-1308): the hop ids exit first, i.e. the stored in -> out list reversed. */
@@ -169,7 +219,7 @@ internal class ChainBuilder(
     }
 
     // missingHopError: names the setting that still points at a deleted profile, so the user knows what to amend.
-    private fun missingHopError(id: Long, origin: HopOrigin): String {
+    fun missingHopError(id: Long, origin: HopOrigin): String {
         val profile = origin.profile
         if (profile != null && profile.type == "chain" && id in TypeAccess.chainHops(profile)) {
             return "Chain \"${profile.name}\" has a hop (profile id $id) that no longer exists, edit the chain to remove it"
@@ -284,6 +334,7 @@ internal class ChainBuilder(
                 state.error = "Custom Xray full config is not valid JSON"
                 return ingressTag
             }
+            io.nekohasekai.sagernet.outbound.common.upgradeXrayConfig(userXrayConfig)
             // A pre-reserved 0 means the caller's reservation failed; reserve again rather than bake in a dead port.
             var port = req.xrayFullConfigPort
             if (port <= 0) port = state.ports.reserve(1, custom.bridgeHost)[0]
@@ -302,15 +353,29 @@ internal class ChainBuilder(
                 "destOverride" to JsonArray.of("http", "tls", "quic"),
                 "routeOnly" to false,
             )
+            // The bridge takes the place of the listener other clients feed, so the config's routing applies to it unchanged.
+            // Reads the inbounds, so it must run before they are dropped.
+            val listenerAt = Custom.xrayClientListenerIndex(userXrayConfig.array("inbounds"))
+            if (listenerAt >= 0) Custom.takeOverXrayListener(bridgeInbound, userXrayConfig.array("inbounds")[listenerAt] as JsonObject)
+            if (req.sideXrayInstance) {
+                // Only what clashes with another instance goes; routing, balancers and observatories stay.
+                for (key in userXrayConfig.keys()) if (key.lowercase() in SIDE_INSTANCE_ISOLATED_KEYS) userXrayConfig.remove(key)
+            }
             val inbounds = JsonArray()
             inbounds.add(bridgeInbound)
-            if (!state.forTest && !req.soleXrayInbound) for (item in userXrayConfig.array("inbounds")) inbounds.add(item)
+            if (!state.forTest) {
+                for ((i, item) in userXrayConfig.array("inbounds").withIndex()) if (i != listenerAt) inbounds.add(item)
+            }
             userXrayConfig["inbounds"] = inbounds
             if (ctx.xrayUseSystemCA) {
                 for (outbound in userXrayConfig.array("outbounds")) if (outbound is JsonObject) useXraySystemCA(outbound)
             }
-            state.xrayConfig = userXrayConfig
-            state.isXrayNeeded = true
+            if (req.sideXrayInstance) {
+                state.xrayFullConfigs.add(userXrayConfig.toCompact())
+            } else {
+                state.xrayConfig = userXrayConfig
+                state.isXrayNeeded = true
+            }
         }
 
         val initialSingHops = ArrayList<Hop>()
@@ -321,6 +386,8 @@ internal class ChainBuilder(
             else if (xrayHops.isEmpty()) initialSingHops.add(hop)
             else tailingSingHops.add(hop)
         }
+        val xrayTail = req.tailDetour.isNotEmpty() && xrayHops.isNotEmpty() && tailingSingHops.isEmpty()
+        if (xrayTail) state.xrayToSingTransitioned = true
         val ports = ArrayList<Int>()
         fun bridgePort(given: Int): Int {
             if (given > 0) return given
@@ -353,7 +420,10 @@ internal class ChainBuilder(
             state.xrayToSingBridges.add(xrayToSingBridge)
         }
 
-        val leadingOpts = HopChainOptions(req.prefix, req.includeProxy, req.link, req.startSuffix, markIngress = false, warpWrap = req.warpWrap)
+        val leadingOpts = HopChainOptions(
+            req.prefix, req.includeProxy, req.link, req.startSuffix, markIngress = false, warpWrap = req.warpWrap,
+            tailDetour = if (xrayHops.isEmpty()) req.tailDetour else "", tailResolvesViaDns = req.tailResolvesViaDns,
+        )
         // The synthetic bridge socks hop counts, so the tailing numbering continues after it (D.8: proxy, config-1, config-2).
         val tailingStartSuffix = req.startSuffix + initialSingHops.size
         if (initialSingHops.isNotEmpty()) {
@@ -363,16 +433,23 @@ internal class ChainBuilder(
         if (xrayHops.isNotEmpty()) {
             buildXrayChain(xrayHops, leadingOpts, xrayToSingBridge)
             if (state.failed) return ingressTag
+            if (xrayTail) state.singIngressTags.add(req.tailDetour)
         }
         if (tailingSingHops.isNotEmpty()) {
-            buildSingboxChain(tailingSingHops, HopChainOptions(req.prefix, false, req.link, tailingStartSuffix, markIngress = true))
+            buildSingboxChain(
+                tailingSingHops,
+                HopChainOptions(
+                    req.prefix, false, req.link, tailingStartSuffix, markIngress = true,
+                    tailDetour = req.tailDetour, tailResolvesViaDns = req.tailResolvesViaDns,
+                ),
+            )
         }
         return ingressTag
     }
 
     /** resolvesHostnamesViaDnsRules (generate.cpp): endpoints and plain SOCKS4, whose server cannot resolve names (SOCKS4a can). */
-    private fun resolvesHostnamesViaDnsRules(hop: Hop): Boolean =
-        hop.outbound.isEndpoint() || TypeAccess.asSocks(hop.outbound)?.let { it.version == 4 && !it.socks4a } == true
+    fun resolvesHostnamesViaDnsRules(outbound: Outbound): Boolean =
+        outbound.isEndpoint() || TypeAccess.asSocks(outbound)?.let { it.version == 4 && !it.socks4a } == true
 
     /**
      * buildSingboxChain (:1321-1369). Hop idx gets `<prefix>-<startSuffix+idx>` (idx 0 is `proxy` for the main
@@ -381,6 +458,8 @@ internal class ChainBuilder(
      * `warp-bypass`, the tag rules name to skip WARP.
      */
     private fun buildSingboxChain(hops: List<Hop>, opts: HopChainOptions) {
+        // Off while a custom DNS object leaves out the dns-ech servers.
+        val echResolverServers = !customDnsObject(ctx, state)
         for (idx in hops.indices) {
             var tag = hopTag(opts.prefix, opts.startSuffix + idx)
             val nextTag = if (idx < hops.size - 1) hopTag(opts.prefix, opts.startSuffix + idx + 1) else ""
@@ -388,23 +467,39 @@ internal class ChainBuilder(
             if (opts.warpWrap && idx == 1) tag = Tags.WARP_BYPASS
             if (opts.markIngress && idx == 0) state.singIngressTags.add(tag)
             val hop = hops[idx]
+            // Only the head hop (and the exit's wrapped outbound) gets a tag rules can name.
+            if (idx == 0 || (opts.warpWrap && idx == 1)) state.collectVpnEndpoint(tag, hop.outbound)
             val result = hop.outbound.buildChecked(ctx)
             if (!result.ok) {
                 state.error += result.error
                 return
             }
             val obj = result.json
+            // A system interface needs a TUN only the VpnService may open; the userspace stack runs the same endpoint.
+            if (TypeAccess.asCustom(hop.outbound) != null) SYSTEM_STACK_ENDPOINTS[obj.string("type")]?.let { obj.remove(it) }
             obj["tag"] = tag
-            state.collectEchQueryName(hop.outbound)
             state.collectDnsTunnelDomains(hop.outbound)
+            // ECH fetches its config list through this key alone; the dns-ech server is direct and rule-free, so it also serves the realm and detour cases below.
+            val echResolver = if (echResolverServers) hopEchResolver(hop.outbound) else ""
+            if (echResolver.isNotEmpty()) {
+                val echTag = echResolverTag(echResolver)
+                state.echResolvers[echTag] = echResolver
+                obj["domain_resolver"] = directDomainResolver(ctx).also { it["server"] = echTag }
+            }
             // Realm reads its STUN resolver off this key only; without it the hosts go through DNS rules (:1356-1358).
-            if (TypeAccess.realmActive(hop.outbound)) obj["domain_resolver"] = jsonObjectOf("server" to Tags.DNS_DIRECT)
+            if (TypeAccess.realmActive(hop.outbound) && !obj.contains("domain_resolver")) {
+                obj["domain_resolver"] = jsonObjectOf("server" to Tags.DNS_DIRECT)
+            }
+            val tail = nextTag.isEmpty() && opts.tailDetour.isNotEmpty()
             if (nextTag.isNotEmpty() && opts.link) obj["detour"] = nextTag
+            if (tail) obj["detour"] = opts.tailDetour
             if (opts.warpWrap && idx == 0) obj["detour"] = Tags.WARP_BYPASS
             // A detour gets the server hostname unresolved; endpoints look it up via DNS rules, which end at dns-remote over the proxy.
-            if (nextTag.isNotEmpty() && opts.link && !hop.outbound.isEndpoint() && !obj.contains("domain_resolver") &&
-                resolvesHostnamesViaDnsRules(hops[idx + 1])
-            ) obj["domain_resolver"] = directDomainResolver(ctx)
+            val detourResolvesViaDns = if (tail) opts.tailResolvesViaDns
+            else nextTag.isNotEmpty() && opts.link && resolvesHostnamesViaDnsRules(hops[idx + 1].outbound)
+            if (detourResolvesViaDns && !hop.outbound.isEndpoint() && !obj.contains("domain_resolver")) {
+                obj["domain_resolver"] = directDomainResolver(ctx)
+            }
             if (hop.outbound.isEndpoint()) state.endpoints.add(obj) else state.outbounds.add(obj)
         }
     }
@@ -430,6 +525,7 @@ internal class ChainBuilder(
             // Xray removed outbound-level proxySettings; sockopt.dialerProxy is its 1:1 replacement, the XHTTP download leg included.
             if (nextTag.isNotEmpty() && (opts.link || bridge.needed)) setXrayDialerProxy(obj, nextTag)
             if (ctx.xrayUseSystemCA) useXraySystemCA(obj)
+            relaxXrayTcpKeepAlive(obj)
             state.xrayOutbounds.add(obj)
         }
         if (bridge.needed) {

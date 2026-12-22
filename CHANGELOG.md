@@ -1,3 +1,149 @@
+#### 2.1.2
+
+**Noctwade · 22.12.2026**
+
+* Избранное по всем подпискам, сохранение свёрнутых групп и разовый отчёт об обновлении.
+* В приложении отключено автоматическое облачное резервное копирование. Перед сменой устройства экспортируйте профили.
+* Обновлены оформление и инструкции по установке на странице проекта.
+
+- Exclude private app data (including profiles, subscription URLs and database WAL) from Android Auto Backup. Direct Android 12+ device transfer and manual export remain available. On Android 7–11 use manual export.
+- Accept single-rule RoscomVPN profiles: DNS hijacking is now generated separately by Throne. Empty imports remain rejected.
+- Group checks show one compact progress counter, with a full spoken description for screen readers.
+- Explicit subscription change reports work even with automatic popups off. Favorite changes animate only the star (150 ms) and respect reduced motion.
+- Jump directly to the group editor from Servers. Settings search includes Kill switch. Retain the 64 Mi code-point Clash document limit.
+- Manual import: replace retired Juicity with IKEv2.
+- Servers: star a server to pin it in its own group, filter favorites across groups and search inside favorites. Folds persist across launches; filtered lists reveal matches without changing saved folds. Group ping follows the active filter. Group menu: update with a change report. Progress updates no longer restart the fold animation.
+
+* Based on Throne for Android 2.1.2 (5501bf32), including IKEv2, kill switch, compound tests and bundled routing sets.
+* Noctwade: subscription and group headers in Servers stand apart from the servers: an accent edge and tint, an icon tile (subscription or folder) and more room above each group
+* Noctwade: Home no longer shows the previous server for a moment when connecting after choosing another one
+
+* Noctwade: the connect button and its halo no longer shrink under the finger
+* Noctwade: switching light / dark / system or a colour theme starts at once (no wait for the pill): the new look opens in a smooth anti-aliased circle with a soft ring in the new accent colour, and the pill finishes its slide in the new look; taps during the change never stack a second circle on the first — going back closes the circle again, any other choice follows when it has finished
+* Noctwade: the server card on Home shows only the protocol, not the subscription's name again
+* Noctwade: a new rename dialog for groups: a rounded field, a short hint when the name is empty, Cancel and a filled Save
+* Noctwade: no white glints or sweeping light stripes on the built-in halos (Celestial, Runes, Star crown); highlights stay in the halo's own colours
+* Noctwade: custom theme colours are picked freely like in a paint program (saturation / brightness plane, hue bar, R/G/B, hex) for both the main and the second colour; the theme uses the nearest of 426 colours
+* Noctwade: subscription entries that are only headings (a made-up address such as "flozvpn", 0.0.0.0 or port 1, often with a made-up SNI) import without warnings and show as headings in the server list; they are not pinged, picked or counted
+* Noctwade: characters from any theme pack are now the same height on Home, from the top of the head to the feet, whatever else the picture holds (a halo, a raised weapon, a big tool, empty margins); the head is found in the picture automatically
+* Noctwade: with the interface hidden the character's head sits right under the connect button and in the middle of the screen, so the button never covers her face
+
+
+**ThroneForAndroid 2.1.2**
+
+* Add IKEv2 profiles
+* Add Kill switch **1**
+* Add Compound test **2**
+* Rework navigation **3**
+* Add a filterable list of all groups when the tabs don't fit
+* Add Go to running profile to the stats bar menu
+* Bundle the built-in routing profiles' rule-sets
+* Import AmneziaWG, WARP, MASQUE, Hysteria2 realm and Mieru config links
+* Support multi-peer WireGuard, Snell 5 and Clash proxy providers
+* Add a first packet fragment preset to Mieru
+* Update sing-box, Xray, Mieru and Go
+* Fix the VPN freezing at screen off on Huawei devices
+* Fixes and Improvements
+
+**1**:
+In VPN mode, blocks all traffic outside Throne, even with no profile on, until turned off.
+
+**2**:
+Runs the URL test, service check and speed test in turn, each on the profiles that passed the one before.
+
+**3**:
+Backup & restore replaces Tools in the drawer, and the Routing screen has Add and Update menus.
+
+#### 2.1.1
+
+* Add Use network gateway to SOCKS profiles **1**
+* Add Bypass WARP as a routing rule outbound **2**
+* Allow Xray configs as routing rule outbounds
+* Import several files or zips at once and open .ovpn and .conf files with Throne
+* Allow importing and moving profiles into subscription groups
+* Accept .json rule-sets
+* Add Traffic to Show in rows
+* Show the node of WARP endpoints and filter the finder by node
+* Retry the WARP endpoint finder with longer timeouts when it finds nothing
+* Mark URL tests taken while the network was down as Unknown
+* Improve the subscription card and allow hiding it
+* Update sing-box
+* Fix speed test upload showing -0.01Kbps through Xray profiles
+* Fixes and Improvements
+
+**1**:
+Connects to the current network's gateway, e.g. a phone sharing its hotspot with Allow connections from the LAN on.
+
+**2**:
+Like Proxy, but skips WARP while it is on.
+
+#### 2.1.0
+
+* Add WARP endpoint finder **1**
+* Add resolver scan for DNS tunnels **2**
+* Add IP lists as a server address source **3**
+* Add sign-in prompt for OpenVPN and OpenConnect **4**
+* Add country filter to subscriptions **5**
+* Rework the subscription card **6**
+* Choose which test results a group shows and clear them by kind
+* Add a list editor for DNS servers
+* Simplify Auto Selector settings
+* Reduce battery usage while the screen is off
+* Remove Juicity
+* Keep only the Persian, Russian and Simplified Chinese translations
+* Update sing-box and Go
+* Fix Use proxy requests going direct when the mixed inbound is disabled
+* Fix WARP through an Xray VLESS profile dropping connections
+* Fixes and Improvements
+
+**1**:
+In a WARP profile's editor, searches for an endpoint that works on your network.
+
+**2**:
+In a DNSTT, MasterDNS or XDNS profile's editor, scans an IP list for resolvers that relay the tunnel.
+
+**3**:
+IP lists are managed from the Routing menu. A profile can take its server address from one, e.g. a scan's results.
+
+**4**:
+A notification asks for the one-time password or other answer the server requests while connecting.
+
+**5**:
+Set Countries in the group's settings, e.g. HK,JP to keep only those or !RU to remove one.
+
+**6**:
+The card shows only the group name. Provider info and announcements moved to Subscription details, with a dot for a new announcement.
+
+#### 2.0.7
+
+* Add Service check **1**
+* Add Route path lookup to routing profiles **2**
+* Add priority tiers and learning from real connections to the Auto Selector **3**
+* Add hop-by-hop chain testing and allow an Auto Selector as a chain hop
+* Add profile pinning
+* Add QR code sharing for multiple profiles
+* Add QUIC Opener **4**
+* Add TLS fragmentation for WARP registration
+* Add basic subscription filters
+* Allow multiple DNS servers, queried together
+* Use MTU 1280 for WireGuard files without an MTU
+* Improve XHTTP and Clash import compatibility
+* Update sing-box and Xray
+* Fix subscription traffic not showing without a total
+* Fixes and Improvements
+
+**1**:
+Checks which AI, streaming and social services work through a profile and what kind of IP it exits from.
+
+**2**:
+Shows which rule and outbound an app, domain or IP would take.
+
+**3**:
+With Choose set to In priority order, the selector stays on the highest tier that has a working profile, e.g. a preferred group first and another as fallback.
+
+**4**:
+Helps HTTP/3 profiles (MASQUE, Hysteria2, TUIC) on networks that block QUIC by its first packet.
+
 #### 2.0.6
 
 **New in Noctwade / Новое в Noctwade**

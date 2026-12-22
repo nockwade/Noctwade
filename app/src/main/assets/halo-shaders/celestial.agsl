@@ -36,7 +36,8 @@ half4 main(float2 fragCoord) {
 
     float k = band * (0.45 + 0.55 * comet) + glow * (0.5 + 0.5 * comet) + outer * 0.8 + clamp(diamonds, 0.0, 1.0);
     float3 col = mix(iColor.rgb, iColor2.rgb, 0.5 + 0.5 * sin(ang * 2.0 + iTime * 0.8));
-    col = mix(col, float3(1.0), 0.25 + 0.45 * comet * band);
+    // The comet is brighter in the ring's own colours, never white.
+    col = min(col * (1.0 + 0.45 * comet * band), float3(1.0));
     float alpha = clamp(k, 0.0, 1.0) * (0.78 + 0.22 * iConnected);
     alpha *= smoothstep(0.58, 0.68, d) * (1.0 - smoothstep(0.96, 1.0, d));
     return half4(half3(col * alpha), half(alpha));

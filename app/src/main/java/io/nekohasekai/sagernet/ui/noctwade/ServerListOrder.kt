@@ -27,6 +27,9 @@ internal object ServerListOrder {
         locale: Locale = Locale.getDefault(),
     ): List<ServerListItem.Server> {
         if (mode == Mode.SUBSCRIPTION) return servers
+        // A heading only means something in the subscription's own order.
+        @Suppress("NAME_SHADOWING")
+        val servers = servers.filterNot { it.label }
         if (mode == Mode.PING)
             return servers.sortedWith(
                 compareBy<ServerListItem.Server> {

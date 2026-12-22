@@ -36,6 +36,7 @@ import io.nekohasekai.sagernet.aidl.SpeedDisplayData
 import io.nekohasekai.sagernet.aidl.TrafficDataBatch
 import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.bg.SagerConnection
+import io.nekohasekai.sagernet.bg.VpnAuthClient
 import io.nekohasekai.sagernet.bg.test.TestSpec
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.SettingsRegistry
@@ -49,8 +50,10 @@ import io.nekohasekai.sagernet.ktx.launchCustomTab
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.database.SettingsMapper
 import io.nekohasekai.sagernet.outbound.`import`.ProfileImport
+import io.nekohasekai.sagernet.ui.profiles.ProfileTests
 import io.nekohasekai.sagernet.ui.route.RouteImports
 import io.nekohasekai.sagernet.ui.settings.DnsSettingsFragment
+import io.nekohasekai.sagernet.ui.settings.SettingsScreenActivity
 import io.nekohasekai.sagernet.ui.settings.XrayGeoSettingsFragment
 import io.nekohasekai.sagernet.ui.test.TestSessionClient
 import io.nekohasekai.sagernet.ktx.readableMessage
@@ -64,12 +67,15 @@ import io.nekohasekai.sagernet.utils.Theme
 import io.nekohasekai.sagernet.utils.WifiStateAccess
 import io.nekohasekai.sagernet.widget.bars
 import io.nekohasekai.sagernet.widget.noctwade.NoctwadeMotion
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.drawerlayout.widget.DrawerLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.nekohasekai.sagernet.ktx.closeNavigation
+import io.nekohasekai.sagernet.ktx.openNavigation
 
 class MainActivity : ThemedActivity(),
     SagerConnection.Callback,
@@ -82,6 +88,16 @@ class MainActivity : ThemedActivity(),
 
         /** Texts to import (the QR scanner): URLs and deep links one by one, the rest as one import. */
         const val EXTRA_IMPORT_TEXTS = "importTexts"
+
+        /** Settings › General's "hide from recent apps", for the app's task from any of its activities. */
+        fun applyHideFromRecentApps(context: Context, hide: Boolean) {
+            try {
+                val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                activityManager.appTasks.firstOrNull()?.setExcludeFromRecents(hide)
+            } catch (e: Exception) {
+                Logs.w("Failed to set excludeFromRecents: ${e.message}")
+            }
+        }
     }
 
     lateinit var binding: LayoutMainBinding
@@ -123,10 +139,17 @@ class MainActivity : ThemedActivity(),
         binding.navigationBackdrop.background=io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.menuGradient(this)
         binding.navigationScrim.background=io.nekohasekai.sagernet.widget.noctwade.NavigationFadeDrawable(io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.background(this))
         binding.fab.initProgress(binding.fabProgress)
-        // White theme: a dark FAB with a light icon (white on white is unreadable)
-        if (Theme.isWhiteTheme()) {
+        // White theme: a dark FAB with a light icon, as white on white is unreadable. Black and White at night: a
+        // lighter grey, since their primary hardly shows on the night background (OLED White's is black on black).
+        val fabTint = when {
+            Theme.isWhiteTheme() -> R.color.color_white_theme_fab
+            themeResId == R.style.Theme_SagerNet_White_Night ||
+                (themeResId == R.style.Theme_SagerNet_Black && Theme.usingNightMode()) -> R.color.material_grey_700
+            else -> null
+        }
+        if (fabTint != null) {
             binding.fab.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                ContextCompat.getColor(this, R.color.color_white_theme_fab)
+                ContextCompat.getColor(this, fabTint)
             )
         }
         if (themeResId !in intArrayOf(
@@ -269,6 +292,8 @@ class MainActivity : ThemedActivity(),
         if (DataStore.hideFromRecentApps) {
             applyHideFromRecentApps(DataStore.hideFromRecentApps)
         }
+        // Core settings may have been changed over this screen (SettingsScreenActivity).
+        refreshNavMenu(DataStore.apiDashboardEnabled)
     }
 
     override fun onPostResume() {
@@ -285,18 +310,7 @@ class MainActivity : ThemedActivity(),
         }
     }
 
-    fun applyHideFromRecentApps(hide: Boolean) {
-        try {
-            val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            val tasks = activityManager.appTasks
-            if (tasks.isNotEmpty()) {
-                val task = tasks[0]
-                task.setExcludeFromRecents(hide)
-            }
-        } catch (e: Exception) {
-            Logs.w("Failed to set excludeFromRecents: ${e.message}")
-        }
-    }
+    fun applyHideFromRecentApps(hide: Boolean) = applyHideFromRecentApps(this, hide)
 
     /** The dashboard item follows the sing-box API (core_box_api_port), which serves the dashboard. */
     fun refreshNavMenu(dashboard: Boolean) {
@@ -316,7 +330,7 @@ class MainActivity : ThemedActivity(),
         handleImportIntent(intent)
     }
 
-    /** VIEW links and files, SEND streams and texts, and the texts of the QR scanner ([EXTRA_IMPORT_TEXTS]). */
+    /** VIEW links and files, SEND / SEND_MULTIPLE streams and texts, and the texts of the QR scanner ([EXTRA_IMPORT_TEXTS]). */
     private fun handleImportIntent(intent: Intent) {
         intent.getStringArrayListExtra(EXTRA_IMPORT_TEXTS)?.let {
             SubscribeFlows.importTexts(this, it)
@@ -333,6 +347,11 @@ class MainActivity : ThemedActivity(),
                     intent.getStringExtra(Intent.EXTRA_TEXT)?.let { SubscribeFlows.importText(this, it) }
                 }
             }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                @Suppress("DEPRECATION")
+                val streams = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                if (streams.size == 1) openFile(streams[0]) else SubscribeFlows.importUris(this, streams)
+            }
         }
     }
 
@@ -344,8 +363,9 @@ class MainActivity : ThemedActivity(),
         val scheme = uri.scheme?.lowercase()
         if (scheme == "content" || scheme == "file") return openFile(uri)
         val link = uri.toString()
-        if (SubscribeFlows.subscribeLink(link) != null) displayFragmentWithId(R.id.nav_group)
-        if (scheme == "clash" || scheme == "throne" && !uri.host.equals("add", ignoreCase = true)) {
+        val wrapped = ProfileImport.unwrapSubscriptionLink(link)
+        if (wrapped.url.isNotEmpty()) displayFragmentWithId(R.id.nav_group)
+        if (!wrapped.none || scheme == "clash" || scheme == "throne" && !uri.host.equals("add", ignoreCase = true)) {
             SubscribeFlows.importText(this, link)
         } else {
             runOnDefaultDispatcher { importProfile(uri) }
@@ -355,7 +375,7 @@ class MainActivity : ThemedActivity(),
     private fun openFile(uri: Uri) {
         // Sniffing the backup magic may read a cloud file over the network.
         runOnDefaultDispatcher {
-            if (!BackupEntry.open(this@MainActivity, uri)) SubscribeFlows.importUri(this@MainActivity, uri)
+            if (!BackupEntry.open(this@MainActivity, uri)) SubscribeFlows.importUris(this@MainActivity, listOf(uri))
         }
     }
 
@@ -364,10 +384,9 @@ class MainActivity : ThemedActivity(),
         RouteImports.importLink(this, text) { displayFragmentWithId(R.id.nav_route) }
     }
 
-    /** Opens one settings sub-screen, e.g. Settings › Routing, with the settings root below it. */
+    /** Opens one settings sub-screen, e.g. Settings › Routing, over the current screen: back returns to it. */
     fun openSettingsScreen(fragmentClass: String, title: CharSequence) {
-        displayFragment(SettingsFragment.forScreen(fragmentClass, title))
-        navigation.menu.findItem(R.id.nav_settings).isChecked = true
+        startActivity(SettingsScreenActivity.intent(this, fragmentClass, title))
     }
 
     fun urlTest(): Int {
@@ -394,7 +413,8 @@ class MainActivity : ThemedActivity(),
             val report = result.report()
             onMainDispatcher {
                 if (report.hasProblems()) {
-                    SubscriptionReportDialog.show(this@MainActivity, getString(R.string.validation_import_title), report.text())
+                    report.offerLinkedSubscriptions()
+                    SubscriptionReportDialog.show(this@MainActivity, getString(R.string.validation_import_title), report.text(), report.actions)
                 } else {
                     alert(getString(R.string.no_proxies_found)).show()
                 }
@@ -415,7 +435,7 @@ class MainActivity : ThemedActivity(),
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        if (item.isChecked) binding.drawerLayout.closeDrawers() else {
+        if (item.isChecked) binding.drawerLayout.closeNavigation() else {
             return displayFragmentWithId(item.itemId)
         }
         return true
@@ -438,7 +458,7 @@ class MainActivity : ThemedActivity(),
             .setReorderingAllowed(true)
             .replace(R.id.fragment_holder, fragment)
             .commitAllowingStateLoss()
-        binding.drawerLayout.closeDrawers()
+        binding.drawerLayout.closeNavigation()
         syncMainControls(fragment, showWhenConnected = false, animate = true)
     }
 
@@ -525,7 +545,7 @@ class MainActivity : ThemedActivity(),
             R.id.nav_route -> displayFragment(SettingsFragment.forScreen(io.nekohasekai.sagernet.ui.noctwade.NoctwadeRoutingFragment::class.java.name, getString(R.string.menu_route)))
             R.id.nav_settings -> displayFragment(SettingsFragment())
             R.id.nav_traffic -> displayFragment(DashboardFragment())
-            R.id.nav_tools -> displayFragment(ToolsFragment())
+            R.id.nav_backup -> displayFragment(BackupHostFragment())
             R.id.nav_logcat -> displayFragment(LogcatFragment())
             R.id.nav_live_graphs -> displayFragment(LiveGraphsFragment())
             R.id.nav_faq -> {
@@ -635,18 +655,27 @@ class MainActivity : ThemedActivity(),
         (supportFragmentManager.findFragmentById(R.id.fragment_holder) as? ConfigurationFragment)?.showGroup(id)
     }
 
-    /** The stats bar's long-press menu: the live graphs, and a speed test of the running connection. */
+    /** The stats bar's long-press menu: the running profile, the live graphs, and tests of the running connection. */
     private fun showStatsMenu() {
         val popup = PopupMenu(this, binding.stats)
         popup.menuInflater.inflate(R.menu.stats_bar_menu, popup.menu)
         popup.menu.findItem(R.id.action_test_speed_current).isEnabled = DataStore.serviceState.connected
+        popup.menu.findItem(R.id.action_test_service_current).isEnabled = DataStore.serviceState.connected
+        popup.menu.findItem(R.id.action_go_to_running).isEnabled = DataStore.serviceState.started
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.action_go_to_running -> (supportFragmentManager.findFragmentById(R.id.fragment_holder)
+                    as? ConfigurationFragment)?.showRunningProfile()
                 R.id.action_live_graphs -> displayFragmentWithId(R.id.nav_live_graphs)
                 R.id.action_test_speed_current -> {
                     if (!TestSessionClient.startCurrent(TestSpec.KIND_SPEED)) {
                         snackbar(R.string.profiles_test_busy).show()
+                    } else {
+                        ProfileTests.showTestedColumnOfRunning(TestSpec.KIND_SPEED)
                     }
+                }
+                R.id.action_test_service_current -> ProfileTests.startServiceCurrent(this) {
+                    snackbar(R.string.profiles_test_busy).show()
                 }
             }
             true
@@ -744,6 +773,17 @@ class MainActivity : ThemedActivity(),
         ProfileManager.postUpdate(data.items)
     }
 
+    override fun cbVpnAuthUpdate() {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) promptVpnSignIn()
+    }
+
+    /** A sign-in an endpoint of the running profile waits for opens over the app by itself; the notification covers the rest. */
+    private fun promptVpnSignIn() {
+        val challenge = VpnAuthClient.unprompted() ?: return
+        VpnAuthClient.markPrompted(challenge)
+        startActivity(VpnAuthActivity.intent(this, challenge.tag))
+    }
+
     override fun cbSelectorUpdate(id: Long) {
         val old = DataStore.selectedProxy
         DataStore.selectedProxy = id
@@ -779,6 +819,7 @@ class MainActivity : ThemedActivity(),
     override fun onStart() {
         connection.updateConnectionId(SagerConnection.CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND)
         super.onStart()
+        promptVpnSignIn()
     }
 
     override fun onStop() {
@@ -803,7 +844,7 @@ class MainActivity : ThemedActivity(),
                 // Row buttons, grid columns, tabs and toolbar items come first; the drawer opens at the edge.
                 val direction = if (rtl) View.FOCUS_RIGHT else View.FOCUS_LEFT
                 if (!binding.drawerLayout.isOpen && screenFocusTarget(direction) == null) {
-                    binding.drawerLayout.open()
+                    binding.drawerLayout.openNavigation()
                     navigation.requestFocus()
                     return true
                 }
@@ -811,7 +852,7 @@ class MainActivity : ThemedActivity(),
 
             awayFromDrawer -> {
                 if (binding.drawerLayout.isOpen) {
-                    binding.drawerLayout.close()
+                    binding.drawerLayout.closeNavigation()
                     return true
                 }
             }

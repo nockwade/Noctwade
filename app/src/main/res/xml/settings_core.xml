@@ -22,10 +22,6 @@
             app:key="enable_stats"
             app:summary="@string/enable_stats_sum"
             app:title="@string/enable_stats" />
-        <SwitchPreference
-            app:key="disable_traffic_stats"
-            app:summary="@string/disable_traffic_stats_sum"
-            app:title="@string/disable_traffic_stats" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/cag_clash_api">
@@ -72,11 +68,6 @@
             app:key="xray_vless_preference"
             app:title="@string/xray_vless_preference"
             app:useSimpleSummaryProvider="true" />
-        <Preference
-            app:fragment="io.nekohasekai.sagernet.ui.settings.XrayGeoSettingsFragment"
-            app:key="xrayGeoAssets"
-            app:summary="@string/xray_geo_assets_sum"
-            app:title="@string/xray_geo_assets" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/cag_security">

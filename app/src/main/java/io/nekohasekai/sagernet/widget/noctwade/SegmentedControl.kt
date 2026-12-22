@@ -90,7 +90,7 @@ class SegmentedControl @JvmOverloads constructor(context: Context, attrs: Attrib
         if (animate && isLaidOut && NoctwadeMotion.enabled(context))
             animator =
                 ValueAnimator.ofFloat(position, index.toFloat()).apply {
-                    duration = 260
+                    duration = SLIDE_MS
                     interpolator = DecelerateInterpolator()
                     addUpdateListener {
                         position = it.animatedValue as Float
@@ -120,8 +120,11 @@ class SegmentedControl @JvmOverloads constructor(context: Context, attrs: Attrib
         super.dispatchDraw(canvas)
     }
 
-    private companion object {
-        val TABS =
+    companion object {
+        /** How long the chosen pill takes to slide to another tab. */
+        const val SLIDE_MS = 260L
+
+        private val TABS =
             listOf(R.string.nw_routing_tab_rules, R.string.nw_routing_tab_apps, R.string.nw_routing_tab_dns)
     }
 

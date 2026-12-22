@@ -60,6 +60,7 @@ class NoctwadePersonalizationFragment : Fragment() {
         val context = requireContext()
         shownNight = NoctwadeTheme.night(context)
         shownPalette = paletteSignature(context)
+        ThemeReveal.onSettled = settled
         val scroll =
             NestedScrollView(context).apply {
                 background = NoctwadeTheme.menuGradient(context)
@@ -114,6 +115,8 @@ class NoctwadePersonalizationFragment : Fragment() {
     private companion object {
         var lastTab = "colors"
         var pendingScroll = 0
+        /** Light / Dark / System tab the pill was on before a switch: the recreated control slides on from it. */
+        var modeSlideFrom = -1
     }
 
     private var scrollView: NestedScrollView? = null
@@ -295,11 +298,14 @@ class NoctwadePersonalizationFragment : Fragment() {
     private fun themeChanged(context: android.content.Context) =
         NoctwadeTheme.night(context) != shownNight || paletteSignature(context) != shownPalette
 
+    /** The look as it is set now, in the same terms as the look the screen was built with. */
+    private fun lookKey(context: android.content.Context) = "${NoctwadeTheme.night(context)}|${paletteSignature(context)}"
+
     /** Recreates the screen with the new look, which spreads out from [origin] over the old one. */
     private fun recreateWithReveal(origin: View?) {
         val activity = requireActivity()
         pendingScroll = scrollView?.scrollY ?: 0
-        ThemeReveal.capture(activity, origin) {
+        ThemeReveal.capture(activity, origin, "$shownNight|$shownPalette") {
             if (activity.isFinishing || activity.isDestroyed) return@capture
             io.nekohasekai.sagernet.utils.Theme.applyNightTheme()
             activity.recreate()
@@ -309,6 +315,19 @@ class NoctwadePersonalizationFragment : Fragment() {
     /** A new colour theme or light/dark: recreated (with the reveal) only when the look really changes. */
     private fun applyTheme(origin: View?) {
         val activity = requireActivity()
+        if (ThemeReveal.busy) {
+            // A circle is still running: never a second one on top. Back to the look it is leaving: it closes
+            // again; anything else is shown when it has finished (settled()).
+            ThemeReveal.remember(origin)
+            if (ThemeReveal.leavingKey == lookKey(activity))
+                ThemeReveal.reverse {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        io.nekohasekai.sagernet.utils.Theme.applyNightTheme()
+                        activity.recreate()
+                    }
+                }
+            return
+        }
         if (themeChanged(activity)) recreateWithReveal(origin)
         // Dark -> System on a dark phone (and the like) looks the same: nothing to redraw, no blink.
         else io.nekohasekai.sagernet.utils.Theme.applyNightTheme()
@@ -317,7 +336,7 @@ class NoctwadePersonalizationFragment : Fragment() {
     /** Items were added or removed: the pages are rebuilt in place (no recreate, no jump to the top). */
     private fun applyAppearance(origin: View? = null) {
         val activity = requireActivity()
-        if (themeChanged(activity)) return recreateWithReveal(origin)
+        if (themeChanged(activity)) return applyTheme(origin)
         buildPages()
         refreshHero(true)
     }
@@ -331,15 +350,28 @@ class NoctwadePersonalizationFragment : Fragment() {
                 NoctwadeTheme.MODE_DARK to R.string.nw_mode_dark,
                 NoctwadeTheme.MODE_SYSTEM to R.string.nw_mode_system,
             )
+        val current = modes.indexOfFirst { it.first == NoctwadeTheme.mode(context) }.coerceAtLeast(0)
         val control =
             io.nekohasekai.sagernet.widget.noctwade.SegmentedControl(context).apply {
                 setTabs(modes.map { it.second })
-                select(modes.indexOfFirst { it.first == NoctwadeTheme.mode(context) }.coerceAtLeast(0), false)
+                select(current, false)
             }
+        // Just recreated by a switch: the pill picks up where it was and slides on while the new look opens.
+        val from = modeSlideFrom
+        modeSlideFrom = -1
+        if (from in modes.indices && from != current && NoctwadeMotion.enabled(context)) {
+            control.select(from, false)
+            control.doOnLayout { control.post { if (control.selectedIndex == from) control.select(current, true) } }
+        }
+        var shown = current
         control.onSelected = { index ->
-            NoctwadeTheme.prefs(context).edit().putString("mode", modes[index].first).commit()
-            // At once: the new look spreads out from the tapped option (a pause here felt like lag).
-            control.post { if (isAdded) applyTheme(control.getChildAt(index)) }
+            val before = shown
+            shown = index
+            NoctwadeTheme.prefs(context).edit().putString("mode", modes[index].first).apply()
+            // No waiting for the pill: the new look starts spreading from the tapped tab at once, and the pill
+            // finishes its slide in the new look.
+            if (!ThemeReveal.busy && themeChanged(context)) modeSlideFrom = before
+            applyTheme(control.getChildAt(index))
         }
         body.addView(control, LinearLayout.LayoutParams(-1, dp(50)))
     }
@@ -350,7 +382,7 @@ class NoctwadePersonalizationFragment : Fragment() {
             .putString("palette", NoctwadeTheme.CUSTOM)
             .putInt("accent_swatch", accent)
             .putInt("second_swatch", second)
-            .commit()
+            .apply()
         applyTheme(origin)
     }
 
@@ -365,7 +397,7 @@ class NoctwadePersonalizationFragment : Fragment() {
 
     private fun choosePreset(key: String, origin: View?) {
         if (NoctwadeTheme.palette(requireContext()) != key) {
-            NoctwadeTheme.prefs(requireContext()).edit().putString("palette", key).commit()
+            NoctwadeTheme.prefs(requireContext()).edit().putString("palette", key).apply()
             applyTheme(origin)
         }
     }
@@ -1254,7 +1286,14 @@ class NoctwadePersonalizationFragment : Fragment() {
         super.onPause()
     }
 
+    /** A circle has finished opening: a look chosen while it ran is shown now, with its own circle. */
+    private val settled: () -> Unit = {
+        val activity = activity
+        if (isAdded && view != null && activity != null && !activity.isFinishing && themeChanged(activity)) recreateWithReveal(null)
+    }
+
     override fun onDestroyView() {
+        if (ThemeReveal.onSettled === settled) ThemeReveal.onSettled = null
         preview?.setEffectsVisible(false)
         preview = null
         ecoStatus = null

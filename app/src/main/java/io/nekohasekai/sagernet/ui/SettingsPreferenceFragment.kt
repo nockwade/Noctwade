@@ -16,8 +16,8 @@ import io.nekohasekai.sagernet.ktx.confirmAction
 import io.nekohasekai.sagernet.ktx.triggerFullRestart
 
 /**
- * The settings root: one entry per sub-screen (io.nekohasekai.sagernet.ui.settings, opened by [SettingsFragment]),
- * the backup screen and the reset action.
+ * The settings root: one entry per sub-screen (io.nekohasekai.sagernet.ui.settings and the backup page, opened by
+ * [SettingsFragment]) and the reset action.
  */
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
@@ -46,16 +46,9 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         listOf("settingsAppearance","settingsGeneral","settingsRouting","settingsSubscriptions","settingsTesting","clientTools","settingsDiagnostics","settingsBackup","clientAdvanced","clientAbout").forEachIndexed { order,key -> findPreference<Preference>(key)?.order=order }
         io.nekohasekai.sagernet.ui.noctwade.NoctwadePreferenceStyle.rows(preferenceScreen)
 
-        findPreference<Preference>(KEY_BACKUP)!!.setOnPreferenceClickListener {
-            (activity as? MainActivity)?.displayFragmentWithId(R.id.nav_tools)
-            true
-        }
-
-
     }
 
     private companion object {
-        const val KEY_BACKUP = "settingsBackup"
         const val KEY_RESET_SETTINGS = "resetSettings"
     }
 }

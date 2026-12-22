@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ import androidx.appcompat.widget.Toolbar
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
@@ -39,18 +41,23 @@ import io.nekohasekai.sagernet.ktx.dp2px
 import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.readableMessage
+import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.ktx.runOnLifecycleDispatcher
 import io.nekohasekai.sagernet.ktx.showAllowingStateLoss
 import io.nekohasekai.sagernet.ktx.snackbar
 import io.nekohasekai.sagernet.route.RouteProfile
 import io.nekohasekai.sagernet.route.RouteShare
 import io.nekohasekai.sagernet.route.RuleType
+import io.nekohasekai.sagernet.ui.iplist.IpListsActivity
 import io.nekohasekai.sagernet.ui.route.RouteImports
 import io.nekohasekai.sagernet.ui.route.RouteJson
 import io.nekohasekai.sagernet.ui.route.RouteProfileActivity
 import io.nekohasekai.sagernet.ui.route.RouteQuickSwitch
+import io.nekohasekai.sagernet.ui.route.RouteTesterActivity
 import io.nekohasekai.sagernet.ui.route.RouteTexts
 import io.nekohasekai.sagernet.ui.settings.RoutingSettingsFragment
+import io.nekohasekai.sagernet.ui.settings.SettingsScreenActivity
+import io.nekohasekai.sagernet.ui.settings.XrayGeoSettingsFragment
 import io.nekohasekai.sagernet.widget.QRCodeDialog
 import io.nekohasekai.sagernet.widget.applyListInsets
 import kotlinx.coroutines.Dispatchers
@@ -61,13 +68,15 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The route profiles (the desktop Routes dialog): tap to make one current, per-profile edit / clone / share /
- * update / delete, and the toolbar's new, import, download, update and repository actions.
+ * The route profiles (the desktop Routes dialog): tap to make one current, long press and drag to reorder,
+ * per-profile edit / clone / share / update / delete. The toolbar's Add holds every way to get a profile, Update the
+ * remote profiles and rule-sets; the overflow leads to the routing tools and settings.
  */
 class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItemClickListener {
 
     private lateinit var list: RecyclerView
     private val adapter = ProfileAdapter()
+    private val dragger = ItemTouchHelper(DragCallback())
     private val onRoutesChanged: () -> Unit = { reload() }
     private var progressDialog: AlertDialog? = null
     private var remoteUpdateJob: Job? = null
@@ -94,6 +103,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         list.applyListInsets()
         list.layoutManager = FixedLinearLayoutManager(list)
         list.adapter = adapter
+        dragger.attachToRecyclerView(list)
         onServiceStateChanged()
         RouteManager.addListener(onRoutesChanged)
         reload()
@@ -106,10 +116,9 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         super.onDestroyView()
     }
 
-    /** "Update rule-sets" needs a running service (actionUpdate_Rule_Sets is enabled only while a profile runs). */
+    /** "Update rule-sets" greys out only while it runs; tapped while stopped, it says the service must be running. */
     fun onServiceStateChanged() {
-        toolbar?.menu?.findItem(R.id.action_route_update_rule_sets)?.isEnabled =
-            DataStore.serviceState.started && !ruleSetUpdateBusy
+        toolbar?.menu?.findItem(R.id.action_route_update_rule_sets)?.isEnabled = !ruleSetUpdateBusy
     }
 
     private fun reload() {
@@ -134,14 +143,18 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
             R.id.action_route_download -> downloadProfiles()
             R.id.action_route_update_all -> updateAll()
             R.id.action_route_update_rule_sets -> updateRuleSets()
-            R.id.action_route_refresh_repo -> refreshRepository()
-            R.id.action_routing_settings -> (activity as? MainActivity)?.openSettingsScreen(
-                RoutingSettingsFragment::class.java.name, getString(R.string.settings_routing)
-            )
+            R.id.action_route_tester -> startActivity(Intent(requireContext(), RouteTesterActivity::class.java))
+            R.id.action_route_ip_lists -> startActivity(Intent(requireContext(), IpListsActivity::class.java))
+            R.id.action_route_geo_assets -> openSettings(XrayGeoSettingsFragment::class.java.name, R.string.xray_geo_assets)
+            R.id.action_routing_settings -> openSettings(RoutingSettingsFragment::class.java.name, R.string.route_settings)
 
             else -> return false
         }
         return true
+    }
+
+    private fun openSettings(fragmentClass: String, title: Int) {
+        startActivity(SettingsScreenActivity.intent(requireContext(), fragmentClass, getString(title)))
     }
 
     private fun message(title: Int, text: String) {
@@ -204,7 +217,8 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         }
         val dropped = shared.count { it.toRuleJson(true, null, nameOf).isEmpty() }
         val androidOnly = shared.any { rule ->
-            val androidCondition = rule.matchesByApp() || rule.network_type.any { it.isNotBlank() } || rule.network_is_expensive
+            val androidCondition = rule.package_name.any { it.isNotBlank() } || rule.package_name_regex.any { it.isNotBlank() } ||
+                rule.network_type.any { it.isNotBlank() } || rule.network_is_expensive
             androidCondition && rule.toRuleJson(true, null, nameOf).isNotEmpty()
         }
         onMainDispatcher {
@@ -353,21 +367,33 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
 
     // ------------------------------------------------------------------------------------------------ remote
 
+    /**
+     * The built-in profiles of the routeprofiles repository, by country (the desktop's "Download routing profile");
+     * Refresh downloads the repository list first, as does an empty list.
+     */
     private fun downloadProfiles() {
         viewLifecycleOwner.lifecycleScope.launch {
             val bundles = withContext(Dispatchers.IO) { RouteRepo.bundles() }
             val activity = activity as? AppCompatActivity ?: return@launch
             if (bundles.isEmpty()) {
-                message(R.string.route_download_profiles, getString(R.string.route_download_empty))
+                refreshRepository()
                 return@launch
             }
-            val countries = Array<CharSequence>(bundles.size) { bundles[it].country }
+            val countries = Array<CharSequence>(bundles.size) { countryName(bundles[it].country) }
             MaterialAlertDialogBuilder(activity)
                 .setTitle(R.string.route_download_profiles)
                 .setItems(countries) { _, which -> RouteImports.promptRemote(activity, bundles[which].entries) }
+                .setNeutralButton(R.string.route_refresh_list) { _, _ -> refreshRepository() }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
         }
+    }
+
+    private fun countryName(country: String): String = when (country.lowercase()) {
+        "china" -> getString(R.string.route_country_china)
+        "iran" -> getString(R.string.route_country_iran)
+        "russia" -> getString(R.string.route_country_russia)
+        else -> country
     }
 
     private fun updateAll() {
@@ -488,6 +514,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         }
     }
 
+    /** Downloads the repository list (rule-sets and profile bundles), then shows the built-in profiles again. */
     private fun refreshRepository() {
         val binding = LayoutProgressListBinding.inflate(layoutInflater)
         binding.progress.setText(R.string.route_repo_running)
@@ -498,25 +525,58 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
             .show()
         progressDialog = dialog
         viewLifecycleOwner.lifecycleScope.launch {
-            val (error, ruleSets, bundles) = withContext(Dispatchers.IO) {
-                val error = RouteRepo.refresh()
-                Triple(error, RouteManager.catalog().size, RouteRepo.bundles().size)
-            }
+            val (error, bundles) = withContext(Dispatchers.IO) { RouteRepo.refresh() to RouteRepo.bundles().size }
             dialog.dismiss()
             progressDialog = null
-            if (error == null) {
-                snackbar(getString(R.string.route_repo_done, ruleSets, bundles)).show()
-            } else {
-                message(R.string.route_refresh_repo, getString(R.string.route_repo_failed, error))
+            when {
+                error != null -> message(R.string.route_refresh_repo, getString(R.string.route_repo_failed, error))
+                bundles == 0 -> message(R.string.route_download_profiles, getString(R.string.route_download_empty))
+                else -> downloadProfiles()
             }
         }
     }
 
     // ------------------------------------------------------------------------------------------------ list
 
+    /**
+     * A touch long press picks a row up (dialog_manage_routes.cpp's drag and drop): moved, it reorders the profiles;
+     * released in place, a subscription's profile says which group keeps it updated.
+     */
+    private inner class DragCallback : ItemTouchHelper.SimpleCallback(ItemTouchHelper.UP or ItemTouchHelper.DOWN, 0) {
+
+        override fun isLongPressDragEnabled() = false
+
+        override fun onMove(
+            recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder,
+        ): Boolean {
+            val from = viewHolder.bindingAdapterPosition
+            val to = target.bindingAdapterPosition
+            if (from == RecyclerView.NO_POSITION || to == RecyclerView.NO_POSITION) return false
+            adapter.move(from, to)
+            return true
+        }
+
+        override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
+
+        override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
+            super.onSelectedChanged(viewHolder, actionState)
+            if (actionState == ItemTouchHelper.ACTION_STATE_DRAG) adapter.dragging = true
+        }
+
+        override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+            super.clearView(recyclerView, viewHolder)
+            if (!adapter.dragging) return
+            adapter.dragging = false
+            if (!adapter.commitMove()) (viewHolder as? ProfileHolder)?.showOwner()
+        }
+    }
+
     private inner class ProfileAdapter : RecyclerView.Adapter<ProfileHolder>() {
-        var profiles: List<RouteProfile> = emptyList()
+        val profiles = ArrayList<RouteProfile>()
         var currentId = 0L
+        var dragging = false
+        private var moved = false
+        private var reloadAfterDrag = false
 
         /** The names of the groups importing their subscription's routing profile, by id. */
         private var owners: Map<Long, String> = emptyMap()
@@ -527,10 +587,46 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
 
         @SuppressLint("NotifyDataSetChanged")
         fun submit(profiles: List<RouteProfile>, currentId: Long, owners: Map<Long, String>) {
-            this.profiles = profiles
+            if (dragging) {
+                reloadAfterDrag = true
+                return
+            }
+            this.profiles.clear()
+            this.profiles.addAll(profiles)
             this.currentId = currentId
             this.owners = owners
             notifyDataSetChanged()
+        }
+
+        fun move(from: Int, to: Int) {
+            if (from !in profiles.indices || to !in profiles.indices) return
+            profiles.add(to, profiles.removeAt(from))
+            moved = true
+            notifyItemMoved(from, to)
+        }
+
+        /** Saves the order a drag left (RoutesRepo::SetRouteProfilesOrder); false when no row moved. */
+        fun commitMove(): Boolean {
+            val changed = moved
+            if (moved) {
+                moved = false
+                val ids = profiles.map { it.id }
+                runOnDefaultDispatcher { RouteManager.setOrder(ids) }
+            }
+            if (reloadAfterDrag) {
+                reloadAfterDrag = false
+                reload()
+            }
+            return changed
+        }
+
+        /** "Move up" / "Move down" for keyboards and D-pads. */
+        fun step(id: Long, delta: Int) {
+            val from = profiles.indexOfFirst { it.id == id }
+            val to = from + delta
+            if (from < 0 || to !in profiles.indices) return
+            move(from, to)
+            commitMove()
         }
 
         /** The name of the group whose subscription keeps [profile] updated, null when none does. */
@@ -563,6 +659,14 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
 
     private inner class ProfileHolder(val binding: LayoutRouteProfileItemBinding) : RecyclerView.ViewHolder(binding.root) {
 
+        /** The group keeping the bound profile updated, null when none does. */
+        private var owner: String? = null
+
+        fun showOwner() {
+            val owner = owner ?: return
+            if (isAdded && view != null) snackbar(getString(R.string.route_from_subscription_info, owner)).show()
+        }
+
         fun bind(profile: RouteProfile, current: Boolean) {
             val context = itemView.context
             binding.profileName.text = profile.name
@@ -572,6 +676,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
                 R.string.route_item_default_outbound, RouteTexts.outboundName(context, profile.default_outbound_id, emptyMap())
             ) + " · " + resources.getQuantityString(R.plurals.route_item_rules, profile.rules.size, profile.rules.size)
             val owner = adapter.ownerOf(profile)
+            this.owner = owner
             val notes = ArrayList<String>()
             if (profile.is_remote) {
                 val updated = if (profile.remote_last_update > 0) {
@@ -587,14 +692,14 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
             binding.profileRemote.text = notes.joinToString("\n")
             binding.updateProgress.isVisible = profile.id in updating
             itemView.setOnClickListener { select(profile) }
-            if (owner != null) {
-                itemView.setOnLongClickListener {
-                    snackbar(getString(R.string.route_from_subscription_info, owner)).show()
-                    true
+            // D-pad long presses cannot drag: the menu's Move up / Move down reorder there.
+            itemView.setOnLongClickListener {
+                when {
+                    it.isInTouchMode -> dragger.startDrag(this)
+                    owner != null -> showOwner()
+                    else -> return@setOnLongClickListener false
                 }
-            } else {
-                itemView.setOnLongClickListener(null)
-                itemView.isLongClickable = false
+                true
             }
             binding.edit.setOnClickListener { edit(profile.id) }
             binding.options.setOnClickListener { showMenu(it, profile) }
@@ -608,6 +713,18 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
                 popup.menu.findItem(R.id.action_route_edit)?.setTitle(R.string.route_raw_view)
                 popup.menu.removeItem(R.id.action_route_clone)
                 popup.menu.removeItem(R.id.action_route_share)
+                // Android never builds a config from a raw profile.
+                popup.menu.removeItem(R.id.action_route_tester)
+            }
+            if (SagerNet.isTv) {
+                // Before Delete, as in the group menu.
+                val index = adapter.profiles.indexOfFirst { it.id == profile.id }
+                popup.menu.removeItem(R.id.action_route_delete)
+                if (index > 0) popup.menu.add(Menu.NONE, R.id.action_move_up, Menu.NONE, R.string.grp_move_up)
+                if (index in 0 until adapter.itemCount - 1) {
+                    popup.menu.add(Menu.NONE, R.id.action_move_down, Menu.NONE, R.string.grp_move_down)
+                }
+                popup.menu.add(Menu.NONE, R.id.action_route_delete, Menu.NONE, R.string.delete)
             }
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
@@ -616,6 +733,12 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
                     R.id.action_route_share_clipboard -> share(profile.id, qr = false)
                     R.id.action_route_share_qr -> share(profile.id, qr = true)
                     R.id.action_route_update -> runRemoteUpdates(listOf(profile.id))
+                    R.id.action_route_tester -> startActivity(
+                        Intent(requireContext(), RouteTesterActivity::class.java).putExtra(RouteTesterActivity.EXTRA_ROUTE_ID, profile.id)
+                    )
+
+                    R.id.action_move_up -> adapter.step(profile.id, -1)
+                    R.id.action_move_down -> adapter.step(profile.id, 1)
                     R.id.action_route_delete -> delete(profile)
                     else -> return@setOnMenuItemClickListener false
                 }

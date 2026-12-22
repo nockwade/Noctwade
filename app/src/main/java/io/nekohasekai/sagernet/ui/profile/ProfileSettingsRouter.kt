@@ -17,7 +17,6 @@ fun settingsActivityFor(type: String): Class<out ProfileSettingsActivity<*>> =
         "trojan" -> TrojanSettingsActivity::class.java
         "hysteria" -> HysteriaSettingsActivity::class.java
         "tuic" -> TuicSettingsActivity::class.java
-        "juicity" -> JuicitySettingsActivity::class.java
         "anytls" -> AnyTLSSettingsActivity::class.java
         "shadowtls" -> ShadowTLSSettingsActivity::class.java
         "ssh" -> SSHSettingsActivity::class.java
@@ -30,8 +29,10 @@ fun settingsActivityFor(type: String): Class<out ProfileSettingsActivity<*>> =
         "masterdns" -> MasterDnsSettingsActivity::class.java
         "direct" -> DirectSettingsActivity::class.java
         "masque" -> MasqueSettingsActivity::class.java
+        "masque-client" -> MasqueClientSettingsActivity::class.java
         "openvpn" -> OpenVpnSettingsActivity::class.java
         "openconnect" -> OpenConnectSettingsActivity::class.java
+        "ikev2" -> Ikev2SettingsActivity::class.java
         "chain" -> ChainSettingsActivity::class.java
         "autoselector" -> AutoSelectorSettingsActivity::class.java
         else -> CustomSettingsActivity::class.java

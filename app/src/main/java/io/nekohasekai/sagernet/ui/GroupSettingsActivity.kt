@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
+import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceDataStore
@@ -34,14 +35,17 @@ import io.nekohasekai.sagernet.database.SubUserInfo
 import io.nekohasekai.sagernet.database.SubscriptionOptions
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
+import io.nekohasekai.sagernet.group.CountryRules
 import io.nekohasekai.sagernet.group.DeviceDetails
 import io.nekohasekai.sagernet.group.RequestIdentity
+import io.nekohasekai.sagernet.group.SubscriptionClient
 import io.nekohasekai.sagernet.group.SubscriptionNameFilter
 import io.nekohasekai.sagernet.group.SubscriptionScheduler
 import io.nekohasekai.sagernet.ktx.FixedLinearLayoutManager
 import io.nekohasekai.sagernet.ktx.confirmAction
 import io.nekohasekai.sagernet.ui.settings.DefaultSummaryProvider
 import io.nekohasekai.sagernet.ui.settings.SettingChecks
+import io.nekohasekai.sagernet.ui.test.TestFormat
 import io.nekohasekai.sagernet.validation.Empty
 import io.nekohasekai.sagernet.validation.Severity
 import io.nekohasekai.sagernet.validation.Validation
@@ -76,6 +80,8 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         const val TYPE_SUBSCRIPTION = 1
 
         private const val STATE_ADVANCED = "advancedExpanded"
+        private const val STATE_LOADED_FRONT = "loadedFrontProxy"
+        private const val STATE_LOADED_LANDING = "loadedLandingProxy"
         private const val AUTO_SELECTOR = "autoselector"
 
         private const val KEY_FRONT = "groupFrontProxyId"
@@ -85,7 +91,7 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         private const val KEY_SUBSCRIPTION = "groupSubscription"
         private const val KEY_SKIP_AUTO_UPDATE = "groupSkipAutoUpdate"
         private const val KEY_IMPORT_ROUTE = "groupImportSubRoute"
-        private const val KEY_SHOW_INFO_CARD = "groupSubShowInfoCard"
+        private const val KEY_HIDE_CARD = "groupSubHideCard"
         private const val KEY_ADVANCED_TOGGLE = "groupAdvancedToggle"
         private val ADVANCED_CATEGORIES = listOf("groupAdvancedRequest", "groupAdvancedUpdate", "groupAdvancedAfterUpdate")
         private const val KEY_USER_AGENT = "groupSubUserAgent"
@@ -106,9 +112,11 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         private const val KEY_REMOVE_UNAVAILABLE = "groupSubRemoveUnavailable"
         private const val KEY_SORT_BY_LATENCY = "groupSubSortByLatency"
         private const val KEY_FILTER = "groupFilter"
-        private const val KEY_NAME_INCLUDE = "groupSubNameInclude"
+        private const val KEY_NAME_FILTER = "groupSubNameInclude"
         private const val KEY_NAME_EXCLUDE = "groupSubNameExclude"
-        private val NAME_FILTERS = listOf(KEY_NAME_INCLUDE, KEY_NAME_EXCLUDE)
+        private const val KEY_TYPE_EXCLUDE = "groupSubTypeExclude"
+        private const val KEY_COUNTRY_FILTER = "groupSubCountryFilter"
+        private val NAME_FILTERS = listOf(KEY_NAME_FILTER, KEY_NAME_EXCLUDE)
 
         private val HWID_KEYS = listOf(KEY_HWID, KEY_HWID_OS, KEY_HWID_OS_VERSION, KEY_HWID_MODEL)
         private val OPTION_TEXT_KEYS = listOf(KEY_USER_AGENT) + HWID_KEYS
@@ -141,6 +149,9 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
     private var advancedExpanded = false
     private var groupCount = 0
 
+    /** The group's profiles, the most the country filter's IP test after an update can take. */
+    private var profileCount = 0
+
     /** ResolveIdentity(nullptr), resolved while loading: the Advanced placeholders and the "Keep Default" state. */
     private var defaultUserAgent = ""
     private var defaultDevice = DeviceDetails("", "", "", "")
@@ -156,11 +167,21 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
     /** "[group] name" of the profiles the front/landing menus offer. */
     private val proxyLabels = HashMap<Long, String>()
 
+    /**
+     * The front/landing ids as the editor first loaded them: [save] writes one only when it changed, so a profile
+     * deleted meanwhile (ClearHopReferences) is not restored.
+     */
+    private var loadedFront = -1L
+    private var loadedLanding = -1L
+
     /** The "Routing profile" menu as (route id, label), Default ("-1") first. */
     private var routeChoices: List<Pair<String, String>> = emptyList()
 
     /** The menu's value on open; while it stays, the stored route_id is kept, a raw one the menu does not offer included. */
     private var initialRoute = "-1"
+
+    /** Stored type_exclude ids this build does not know: offered under their id, so they are kept until unticked. */
+    private var unknownTypes: List<String> = emptyList()
 
     private val fragment get() = supportFragmentManager.findFragmentById(R.id.settings) as? GroupPreferenceFragment
 
@@ -182,6 +203,10 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         }
         editingId = intent.getLongExtra(EXTRA_GROUP_ID, 0L)
         advancedExpanded = savedInstanceState?.getBoolean(STATE_ADVANCED) ?: false
+        if (savedInstanceState != null) {
+            loadedFront = savedInstanceState.getLong(STATE_LOADED_FRONT, -1L)
+            loadedLanding = savedInstanceState.getLong(STATE_LOADED_LANDING, -1L)
+        }
         onBackPressedDispatcher.addCallback(this) { close() }
 
         val fresh = savedInstanceState == null
@@ -189,10 +214,12 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         lifecycleScope.launch {
             val found = withContext(Dispatchers.IO) {
                 val group = if (editingId > 0) GroupRepo.get(editingId) ?: return@withContext false else ProxyGroup()
-                if (editingId > 0) resetDanglingProxies(group)
                 loadRouteChoices(group)
+                unknownTypes = group.subOptions.typeExclude.filter { id -> SubscriptionNameFilter.PROTOCOLS.none { it.id == id } }
                 if (fresh) {
                     writeToCache(group)
+                    loadedFront = proxyId(KEY_FRONT)
+                    loadedLanding = proxyId(KEY_LANDING)
                     val prefilled = editingId == 0L && !link.isNullOrBlank()
                     if (prefilled) {
                         DataStore.groupType = TYPE_SUBSCRIPTION
@@ -201,6 +228,7 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
                     DataStore.dirty = prefilled
                 }
                 groupCount = GroupRepo.ids().size
+                if (editingId > 0) profileCount = ProfileManager.memberIds(editingId).size
                 val identity = RequestIdentity.resolve(null)
                 defaultUserAgent = identity.userAgent
                 defaultDevice = identity.device
@@ -232,6 +260,8 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_ADVANCED, advancedExpanded)
+        outState.putLong(STATE_LOADED_FRONT, loadedFront)
+        outState.putLong(STATE_LOADED_LANDING, loadedLanding)
     }
 
     override fun onDestroy() {
@@ -289,32 +319,22 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
             .show()
     }
 
+    /** The question names the other groups that lose one of its profiles as front/landing proxy (HopReferenceWarning). */
     private fun confirmRemove() {
         val name = ProxyGroup(name = DataStore.groupName.trim()).displayName()
-        confirmAction(getString(R.string.confirm_remove_group), name, R.string.delete) {
-            lifecycleScope.launch {
-                withContext(Dispatchers.IO) { GroupRepo.delete(editingId) }
-                SubscriptionScheduler.schedule()
-                finish()
+        lifecycleScope.launch {
+            val warning = withContext(Dispatchers.IO) { GroupRepo.hopWarning(ProfileManager.memberIds(editingId), editingId) }
+            confirmAction(getString(R.string.confirm_remove_group), name + warning, R.string.delete) {
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { GroupRepo.delete(editingId) }
+                    SubscriptionScheduler.schedule()
+                    finish()
+                }
             }
         }
     }
 
     // ------------------------------------------------------------------------------------------------ load / save
-
-    /** dialog_edit_group.cpp:42-49: a front/landing profile that no longer exists is reset and saved on open. */
-    private suspend fun resetDanglingProxies(group: ProxyGroup) {
-        var changed = false
-        if (group.frontProxyId > 0 && ProfileManager.getProfile(group.frontProxyId) == null) {
-            group.frontProxyId = -1L
-            changed = true
-        }
-        if (group.landingProxyId > 0 && ProfileManager.getProfile(group.landingProxyId) == null) {
-            group.landingProxyId = -1L
-            changed = true
-        }
-        if (changed) GroupRepo.save(group)
-    }
 
     private fun writeToCache(group: ProxyGroup) {
         val store = DataStore.profileCacheStore
@@ -327,7 +347,7 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         store.putString(KEY_ROUTE, initialRoute)
         store.putBoolean(KEY_SKIP_AUTO_UPDATE, group.skipAutoUpdate)
         store.putBoolean(KEY_IMPORT_ROUTE, group.importSubRoute)
-        store.putBoolean(KEY_SHOW_INFO_CARD, group.subOptions.showInfoCard)
+        store.putBoolean(KEY_HIDE_CARD, group.subOptions.hideCard)
         val options = group.subOptions
         store.putString(KEY_USER_AGENT, options.userAgent)
         store.putString(KEY_TLS_VERSION, overrideIndex(options.tlsVersion?.value))
@@ -353,11 +373,16 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         store.putBoolean(KEY_URL_TEST, options.urlTest)
         store.putBoolean(KEY_REMOVE_UNAVAILABLE, options.removeUnavailable)
         store.putBoolean(KEY_SORT_BY_LATENCY, options.sortByLatency)
-        store.putString(KEY_NAME_INCLUDE, options.nameInclude)
+        store.putString(KEY_NAME_FILTER, options.nameFilter)
         store.putString(KEY_NAME_EXCLUDE, options.nameExclude)
+        store.putStringSet(KEY_TYPE_EXCLUDE, options.typeExclude.toMutableSet())
+        store.putString(KEY_COUNTRY_FILTER, options.countryFilter)
     }
 
-    /** DialogEditGroupAdvanced::accept: the strings trimmed, disabled fields kept, the interval as entered (the form refuses 1-29). */
+    /**
+     * DialogEditGroupAdvanced::accept: the strings trimmed, disabled fields kept, the interval as entered (the form
+     * refuses 1-29); the ticked types in the desktop's order, then the unknown ones; the country rules normalized.
+     */
     private fun optionsFromCache(): SubscriptionOptions {
         val store = DataStore.profileCacheStore
         fun text(key: String) = store.getString(key).orEmpty().trim()
@@ -365,6 +390,7 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         // overrideAt: index 0 is "Keep default".
         fun overrideAt(key: String): Int? = store.getString(key)?.toIntOrNull()?.takeIf { it > 0 }?.minus(1)
         val minutes = text(KEY_UPDATE_INTERVAL).toIntOrNull() ?: 0
+        val ticked = store.getStringSet(KEY_TYPE_EXCLUDE).orEmpty()
         return SubscriptionOptions(
             userAgent = text(KEY_USER_AGENT),
             tlsVersion = overrideAt(KEY_TLS_VERSION)?.let(SubTlsVersion::of),
@@ -383,9 +409,11 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
             urlTest = flag(KEY_URL_TEST),
             removeUnavailable = flag(KEY_REMOVE_UNAVAILABLE),
             sortByLatency = flag(KEY_SORT_BY_LATENCY),
-            nameInclude = text(KEY_NAME_INCLUDE),
+            nameFilter = text(KEY_NAME_FILTER),
             nameExclude = text(KEY_NAME_EXCLUDE),
-            showInfoCard = store.getBoolean(KEY_SHOW_INFO_CARD, true),
+            typeExclude = (SubscriptionNameFilter.PROTOCOLS.map { it.id } + unknownTypes).filter { it in ticked },
+            countryFilter = CountryRules.normalize(text(KEY_COUNTRY_FILTER)),
+            hideCard = flag(KEY_HIDE_CARD),
         )
     }
 
@@ -396,8 +424,8 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
         DataStore.profileCacheStore.getString(key)?.toLongOrNull()?.takeIf { it > 0 } ?: -1L
 
     /**
-     * dialog_edit_group.cpp: "Default (<global profile>)", then every routing profile Android can use, this
-     * subscription's own marked. A dangling id builds with the global profile, so it shows as Default.
+     * dialog_edit_group.cpp: "Global (<global profile>)", then every routing profile Android can use, this
+     * subscription's own marked. A dangling id builds with the global profile, so it shows as Global.
      */
     private fun loadRouteChoices(group: ProxyGroup) {
         val choices = arrayListOf("-1" to getString(R.string.grp_route_profile_default, RouteManager.current().name))
@@ -413,6 +441,7 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
     /** DialogEditGroup::accept and DialogEditGroupAdvanced::accept behind one save gate. */
     private suspend fun save() {
         if (fragment?.form?.validateAll() == false) return
+        var refreshNeeded = false
         val restartNeeded = withContext(Dispatchers.IO) {
             val group = if (editingId > 0) GroupRepo.get(editingId) ?: return@withContext false else ProxyGroup()
             val url = DataStore.subscriptionLink.trim()
@@ -429,9 +458,12 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
             group.autoClearUnavailable = store.getBoolean(KEY_AUTO_CLEAR, false)
             group.url = newUrl
             group.skipAutoUpdate = store.getBoolean(KEY_SKIP_AUTO_UPDATE, false)
-            group.subOptions = optionsFromCache()
-            group.frontProxyId = proxyId(KEY_FRONT)
-            group.landingProxyId = proxyId(KEY_LANDING)
+            val options = optionsFromCache()
+            // DialogEditGroup::accept: new filters apply to an existing subscription right away.
+            refreshNeeded = editingId > 0 && newUrl.isNotEmpty() && !group.archive && !group.subOptions.sameFilters(options)
+            group.subOptions = options
+            proxyId(KEY_FRONT).let { if (it != loadedFront) group.frontProxyId = it }
+            proxyId(KEY_LANDING).let { if (it != loadedLanding) group.landingProxyId = it }
             val pickedRoute = store.getString(KEY_ROUTE) ?: initialRoute
             if (pickedRoute != initialRoute) group.routeId = pickedRoute.toLongOrNull()?.takeIf { it > 0 } ?: -1L
             group.importSubRoute = newUrl.isNotEmpty() && store.getBoolean(KEY_IMPORT_ROUTE, false)
@@ -444,13 +476,14 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
             SubscriptionScheduler.schedule()
             restart
         }
+        if (refreshNeeded) SubscriptionClient.refreshGroup(editingId, showDiff = true)
         if (restartNeeded) setResult(RESULT_OK, Intent().putExtra(EXTRA_RESTART_NEEDED, true))
         finish()
     }
 
     // ------------------------------------------------------------------------------------------------ front / landing
 
-    /** get_proxy_name: "[group] name"; null when the profile or its group is gone. */
+    /** get_proxy_name: "[group] name"; null when the profile or its group is gone, shown as a missing profile. */
     private fun proxyLabel(id: Long): String? {
         val profile = ProfileManager.getProfile(id) ?: return null
         val group = GroupRepo.get(profile.groupId) ?: return null
@@ -522,37 +555,39 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
                 val state = getString(if (host.globalSendHwid) R.string.on else R.string.off)
                 entries = arrayOf(getString(R.string.grp_keep_default_state, state), getString(R.string.on), getString(R.string.off))
                 if (value !in listOf("0", "1", "2")) value = SendHwid.KEEP_DEFAULT.value.toString()
-                summaryProvider = Preference.SummaryProvider<SimpleMenuPreference> {
-                    (it.entry ?: "").toString() + "\n" + getString(R.string.grp_send_hwid_tip)
-                }
+                summaryProvider = Preference.SummaryProvider<SimpleMenuPreference> { it.entry ?: "" }
             }
 
             overrideMenu(
                 KEY_TLS_VERSION,
                 listOf(getString(R.string.sub_version_auto), getString(R.string.sub_tls_12), getString(R.string.sub_tls_13)),
                 host.defaultTlsVersion.value,
-                getString(R.string.grp_tls_version_tip),
+                getString(R.string.sub_tls_version_tip),
             )
             overrideMenu(
                 KEY_HTTP_VERSION,
                 listOf(getString(R.string.sub_version_auto), getString(R.string.sub_http_11)),
                 host.defaultHttpVersion.value,
-                getString(R.string.grp_http_version_tip),
+                getString(R.string.sub_http_version_tip),
             )
             var serverTip = getString(R.string.grp_server_interval_tip)
             if (host.serverIntervalHours > 0) {
                 serverTip += "\n" + getString(R.string.grp_server_interval_last, host.serverIntervalHours)
             }
+            // ResolveAutoUpdate: the inherited choice follows the global switch, so it is "Ignore" while that is off.
+            val globalOn = host.globalAutoUpdate >= SubscriptionScheduler.MIN_INTERVAL_MINUTES
             overrideMenu(
                 KEY_SERVER_INTERVAL,
                 listOf(getString(R.string.grp_server_interval_use), getString(R.string.grp_server_interval_ignore)),
-                if (host.globalRespectServerInterval) 0 else 1,
+                if (globalOn && host.globalRespectServerInterval) 0 else 1,
                 serverTip,
             )
             updateInterval()
 
-            nameFilter(KEY_NAME_INCLUDE, R.string.grp_filter_include_empty)
+            nameFilter(KEY_NAME_FILTER, R.string.grp_filter_include_empty)
             nameFilter(KEY_NAME_EXCLUDE, R.string.grp_filter_exclude_empty)
+            typeFilter()
+            countryFilter()
 
             findPreference<Preference>(KEY_ADVANCED_TOGGLE)!!.setOnPreferenceClickListener {
                 host.advancedExpanded = !host.advancedExpanded
@@ -573,6 +608,10 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
             validation.bind(Key.SUBSCRIPTION_LINK, ::subscriptionUrlError).onlyIf { DataStore.groupType == TYPE_SUBSCRIPTION }
             for (key in NAME_FILTERS) {
                 validation.bind(key) { pattern -> SubscriptionNameFilter.error(pattern)?.let { vtr(R.string.validation_regex, it) }.orEmpty() }
+            }
+            validation.bind(KEY_COUNTRY_FILTER) { text ->
+                val bad = CountryRules.problems(text)
+                if (bad.isEmpty()) "" else vtr(R.string.validation_country_rules, bad.joinToString(", "))
             }
             validation.addIssueSource(::advancedIssues)
             validation.revealer = { key ->
@@ -670,6 +709,57 @@ class GroupSettingsActivity : ThemedActivity(R.layout.layout_config_settings), O
             preference.setOnBindEditTextListener {
                 it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 it.setSingleLine()
+            }
+        }
+
+        /** "Remove types": the protocols of FilterProtocols(), then the unknown stored ids; the summary lists the ticked ones. */
+        private fun typeFilter() {
+            val preference = findPreference<MultiSelectListPreference>(KEY_TYPE_EXCLUDE) ?: return
+            val protocols = SubscriptionNameFilter.PROTOCOLS
+            val ids = protocols.map { it.id } + host.unknownTypes
+            val labels = protocols.map { getString(it.label) } + host.unknownTypes
+            preference.entries = labels.toTypedArray()
+            preference.entryValues = ids.toTypedArray()
+            preference.summaryProvider = Preference.SummaryProvider<MultiSelectListPreference> {
+                val ticked = it.values
+                val shown = ids.indices.filter { i -> ids[i] in ticked }.joinToString(", ") { i -> labels[i] }
+                shown.ifEmpty { getString(R.string.grp_filter_exclude_empty) } + "\n" + getString(R.string.grp_filter_type_exclude_tip)
+            }
+        }
+
+        /**
+         * The rules as entered, then what they keep and remove and the warning that an update IP-tests the profiles
+         * of unknown country (syncCountryHint); rules with a bad code show as entered, the form marks them.
+         */
+        private fun countryFilter() {
+            val preference = findPreference<EditTextPreference>(KEY_COUNTRY_FILTER) ?: return
+            fun names(codes: Set<String>) = codes.sorted().joinToString(", ") { TestFormat.countryName(it) }
+            preference.summaryProvider = Preference.SummaryProvider<EditTextPreference> {
+                val text = it.text?.trim().orEmpty()
+                val bad = ArrayList<String>()
+                val rules = CountryRules.parse(text, bad)
+                if (text.isEmpty()) {
+                    getString(R.string.grp_filter_include_empty)
+                } else if (bad.isNotEmpty() || !rules.active) {
+                    text
+                } else {
+                    val summary = ArrayList<String>()
+                    if (rules.keep.isNotEmpty()) summary.add(getString(R.string.grp_filter_countries_keeps, names(rules.keep)))
+                    if (rules.drop.isNotEmpty()) summary.add(getString(R.string.grp_filter_countries_removes, names(rules.drop)))
+                    val count = host.profileCount
+                    val warning = if (count > 0) {
+                        resources.getQuantityString(R.plurals.grp_filter_countries_test_count, count, count)
+                    } else {
+                        getString(R.string.grp_filter_countries_test)
+                    }
+                    text + "\n" + summary.joinToString(" ") + "\n" + warning
+                }
+            }
+            preference.setOnBindEditTextListener {
+                it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+                    InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                it.setSingleLine()
+                it.hint = getString(R.string.grp_filter_countries_hint)
             }
         }
 

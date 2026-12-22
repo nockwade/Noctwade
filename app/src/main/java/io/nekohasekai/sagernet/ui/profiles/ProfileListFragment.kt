@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
+import io.nekohasekai.sagernet.ktx.scrollToPositionAnimated
 
 /** One tab of the profiles screen: the profiles of one group. */
 class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
@@ -101,6 +102,7 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
         adapter = ProfileListAdapter(this)
         list.layoutManager = FixedGridLayoutManager(list, if (isCompact) 2 else 1)
         list.adapter = adapter
+        list.addItemDecoration(PinnedDivider(adapter))
         list.setItemViewCacheSize(20)
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -153,6 +155,7 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
     fun switchLayout() {
         (list.layoutManager as? GridLayoutManager)?.spanCount = columns()
         adapter.notifyDataSetChanged()
+        adapter.updatePinEdge()
     }
 
     /** Single keeps cards 320 dp wide or more, Double 180 dp and two columns at least, over the list's width. */
@@ -180,6 +183,7 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
                 layoutManager.spanCount = columns
                 // grid rows pair their cards' heights when they bind
                 adapter.notifyAllContent()
+                adapter.updatePinEdge()
                 return false
             }
         })
@@ -252,9 +256,9 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
         val layoutManager = list.layoutManager as? LinearLayoutManager ?: return
         val index = adapter.displayedIds.indexOf(profileId)
         if (index >= 0 && index !in layoutManager.findFirstVisibleItemPosition()..layoutManager.findLastVisibleItemPosition()) {
-            list.smoothScrollToPosition(index)
+            list.scrollToPositionAnimated(index)
         } else {
-            list.smoothScrollToPosition(0)
+            list.scrollToPositionAnimated(0)
         }
     }
 
@@ -264,7 +268,7 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
         val index = adapter.displayedIds.indexOf(profileId)
         if (index < 0) return
         if (index in layoutManager.findFirstVisibleItemPosition()..layoutManager.findLastVisibleItemPosition()) {
-            list.smoothScrollToPosition(index)
+            list.scrollToPositionAnimated(index)
         } else {
             layoutManager.scrollToPositionWithOffset(index, 0)
         }
@@ -279,7 +283,7 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
     }
 
     /**
-     * Drags reorder (the desktop's EmplaceProfile). They start from the row's long press, which also starts the
+     * Drags reorder (the desktop's MoveProfile, pinning or unpinning across the pinned edge). They start from the row's long press, which also starts the
      * multi-selection; that ends again when the row really moved: a long press selects, a long press and drag reorders.
      */
     private fun attachDragHelper() {
@@ -320,7 +324,9 @@ class ProfileListFragment : Fragment(R.layout.layout_profile_list) {
 
             override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
                 super.clearView(recyclerView, viewHolder)
-                adapter.endDrag()
+                // ItemTouchHelper calls this during a layout when the dragged row is detached; ending the drag
+                // notifies the rows, which RecyclerView only allows after the layout.
+                if (recyclerView.isComputingLayout) recyclerView.post { adapter.endDrag() } else adapter.endDrag()
             }
         }).also { it.attachToRecyclerView(list) }
     }

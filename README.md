@@ -1,48 +1,93 @@
-# Noctwade
+<p align="center">
+  <img src="docs/images/noctwade.png" width="100%" alt="Noctwade — Android / sing-box">
+</p>
 
-**Noctwade is an unofficial fork of [throneproj/ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid)** (an Android GUI proxy client powered by [sing-box](https://github.com/SagerNet/sing-box); formerly NekoBox for Android). It is **not affiliated with, endorsed by, or supported by** the Throne project, its authors, or SagerNet. Please do not report Noctwade problems to the upstream project.
+<p align="center">
+  <strong>Прокси-клиент для Android с избранными серверами, маршрутизацией по приложениям и своими темами.</strong><br>
+  Android 7.0+ · Лицензия <a href="LICENSE">GPL-3.0</a> · Неофициальный форк <a href="https://github.com/throneproj/ThroneForAndroid">ThroneForAndroid</a> · Создан с помощью ИИ
+</p>
 
-> **Noctwade — неофициальный форк** [throneproj/ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid). Он никак не связан с авторами Throne и SagerNet и не поддерживается ими. Проблемы Noctwade не нужно сообщать в оригинальный проект.
+<p align="center">
+  <strong><a href="https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-arm64-v8a.apk">Скачать 2.1.2 · ARM64</a></strong>　·　<a href="https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-universal.apk">Универсальный APK</a>　·　<a href="https://github.com/nockwade/Noctwade/releases/latest">Все файлы</a>　·　<a href="#english">English</a>
+</p>
 
-- Licence: **GNU GPL v3.0** (see [LICENSE](LICENSE)), same as upstream. All changes are published under the same licence.
-- Base: upstream release [v2.0.6](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.0.6) (commit [`e81549f`](https://github.com/throneproj/ThroneForAndroid/commit/e81549fb928c088d3a47e99d7552d721d3586111)). Git history is preserved.
-- What changed: [CHANGES.md](CHANGES.md), per version: [CHANGELOG.md](CHANGELOG.md). Third-party material: [THIRD-PARTY.md](THIRD-PARTY.md). Upstream README: [README.upstream.md](README.upstream.md).
+<p align="center">
+  <a href="docs/images/home.png"><img src="docs/images/home.png" width="29%" alt="Главная: подключение, трафик и выбранный сервер"></a>&nbsp;
+  <a href="docs/images/servers.png"><img src="docs/images/servers.png" width="29%" alt="Список серверов: избранное, поиск и задержка"></a>&nbsp;
+  <a href="docs/images/themes.png"><img src="docs/images/themes.png" width="29%" alt="Светлая тема и выбор цветов"></a>
+</p>
 
-## Features / Возможности
+<p align="center"><sub>Главная · Серверы · Оформление — снимки интерфейса с демонстрационными данными</sub></p>
 
-Everything of ThroneForAndroid 2.0.6 (sing-box core, Xray, WireGuard/AmneziaWG, WARP, DNS tunnels, subscriptions, routing profiles, the Auto Selector, per-app proxy), plus a redesigned interface:
+## Какой файл скачать?
 
-**Look and feel**
-- **Themes**: 12 colour themes and your own colours (an accent and a second colour from a 36-swatch palette, saved for reuse); **Light / Dark / System**. A new theme spreads from the tapped control over the old one.
-- **Backgrounds**: the theme gradient, your own 2–4 colour gradients (saved as tiles), a picture from the gallery, or backgrounds from theme packs; a calm animated sky (can be turned off; economy mode stops all motion).
-- **Theme packs** (`.zip`): backgrounds, characters with animated sprites and a dialogue box on the home screen (status, timer and lines in the character's voice), and halo rings for the connect button. Noctwade ships no pack; make your own — see below.
-- **Button halo**: the animated ring around the connect button — Classic, Rings, built-in shader halos, halos from packs, or your own **AGSL shaders** (Android 13+; import one `.agsl`, a `.zip` of many, or a pack). An in-app guide with an AI prompt can be copied or shared.
-- **17 app icons**, chosen in the app.
-- Glass cards, smooth screen transitions (a settings screen grows out of the tapped tile), one dialog style everywhere, a gentle start of the home screen.
+| Устройство | APK 2.1.2 | Размер |
+| :--- | :--- | ---: |
+| Большинство современных телефонов | **[ARM64](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-arm64-v8a.apk)** | 48,4 МиБ |
+| Не знаете архитектуру | **[Универсальный](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-universal.apk)** | 110,6 МиБ |
+| Телефон с 32-битной системой ARM | [armeabi-v7a](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-armeabi-v7a.apk) | 48,8 МиБ |
+| Эмулятор или Chromebook на x86-64 | [x86_64](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-x86_64.apk) | 50,7 МиБ |
 
-**Using it**
-- Home: connect button, subscription card (traffic, expiry), server card; the server list opens as a sheet with groups, sorting, country flags and ping quality.
-- Menu with search; routing profiles import/export (JSON file or clipboard); per-app routing export/import; one shared DNS tab (Cloudflare / Google / Quad9 / manual).
-- From upstream 2.0.6: DNS tunnels (DNSTT / VayDNS, MasterDNS / StormDNS, XDNS), mKCP transport in Xray, S3 storage for XDRIVE, WARP MASQUE over HTTP/3, newer sing-box, Xray and Go, a fix for the log export crashing in a loop.
-- From upstream 2.0.5: per-group routing profiles, routing profiles from subscriptions, AmneziaWG mode for WARP, compact profile rows and group cards, Allow apps to bypass VPN, excluding countries in the Auto Selector (`!RU`), recovery after a network loss.
+**Первый запуск.** Установите APK, нажмите **+** и добавьте собственный профиль или подписку. Выберите сервер и нажмите кнопку подключения. В режиме VPN Android запросит разрешение. Noctwade не предоставляет серверы или подписки.
 
-Всё из ThroneForAndroid 2.0.6 плюс новый интерфейс: 12 цветовых тем и свои цвета, светлая / тёмная / как в системе с плавной сменой от нажатой кнопки; фоны — градиент темы, свои градиенты, картинка из галереи, фоны из пакетов; **пакеты тем** с персонажами (анимированные спрайты и окно диалога на главном экране), фонами и нимбами; **нимб кнопки** — встроенные варианты, нимбы из пакетов и свои **шейдеры AGSL** (Android 13+); 17 иконок приложения; стеклянные карточки, единый стиль диалогов, плавные переходы; импорт/экспорт профилей маршрутизации и списка приложений; общий DNS. Из Throne 2.0.6 — DNS-туннели (DNSTT / VayDNS, MasterDNS / StormDNS, XDNS), транспорт mKCP в Xray, S3-хранилище для XDRIVE, WARP MASQUE по HTTP/3, обновлённые sing-box, Xray и Go, исправление зацикленного сбоя экспорта журнала. Из Throne 2.0.5 — маршрутизация по группам, профили маршрутизации из подписок, AmneziaWG для WARP, компактные строки и карточки, «Разрешить приложениям обходить VPN», исключение стран в автовыборе, восстановление после потери сети.
+**Обновление.** Сначала экспортируйте профили и настройки. Поверх релизной 2.0.6 с той же подписью можно установить новый APK без удаления. Noctwade и Throne устанавливаются отдельно. В 2.1.2 отключено облачное копирование данных приложения: на Android 7–11 используйте ручной экспорт, на Android 12+ также доступен прямой перенос между устройствами. Старые копии автоматически не удаляются.
 
-## Theme packs and halos / Пакеты тем и нимбы
+## Что нового в [2.1.2](https://github.com/nockwade/Noctwade/releases/tag/v2.1.2)
 
-| | |
-|---|---|
-| Pack format / Формат пакета | [THEME-PACKS.md](THEME-PACKS.md) |
-| **AI prompt for a pack** / **Промт для создания пакета** | [docs/prompts/theme-pack-prompt.md](docs/prompts/theme-pack-prompt.md) |
-| Halo shader guide / Руководство по шейдерам нимбов | [HALO-SHADERS.md](HALO-SHADERS.md) |
-| **AI prompt for a halo shader** / **Промт для шейдера нимба** | [docs/prompts/halo-shader-prompt.md](docs/prompts/halo-shader-prompt.md) |
+- **Избранное.** Нажмите ★ у сервера, затем звезду рядом с поиском. В списке останутся отмеченные серверы из всех групп. Проверка пинга учитывает фильтр.
+- **Подписки.** Свёрнутые группы запоминаются. Поиск временно раскрывает совпадения. В меню **⋯** можно редактировать группу или выбрать «Обновить и показать изменения» без постоянных уведомлений.
+- **Подключение.** В новой базе Throne появились IKEv2, Kill switch и составные тесты. Встроены наборы правил для маршрутизации.
+- **Оформление.** Можно задать два цвета по RGB или HEX. Во время проверки группы виден короткий счётчик, а не обрезанная подпись.
 
-Import: **Menu → Themes and personalization → Background → Theme packs**, or the **Halo** tab → last tile **+ Add** (`.agsl`, `.zip` of shaders, or a pack). A long press deletes a single background, character or halo.
+[История версий](CHANGELOG.md) · [Отличия от оригинала](CHANGES.md) · [Исходники ядра](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/ThroneCore-source.zip)
 
-Импорт: **Меню → Темы и персонализация → Фон → Пакеты тем** или вкладка **Нимб** → последняя плитка **+ Добавить** (`.agsl`, `.zip` с шейдерами или пакет). Долгое нажатие удаляет отдельный фон, персонажа или нимб.
+## Настроить под себя
 
-> Use only characters and art you made yourself or have the right to use, and do not share packs with other people's art. Packs are not part of Noctwade.
-> Используйте только своих персонажей и арты, на которые у вас есть права, и не распространяйте пакеты с чужими артами. Пакеты не входят в Noctwade.
+**Маршрутизация.** В разделе **TUN / VPN → Режим VPN для приложений** выберите приложения. Если включён «Обход», они будут подключаться напрямую, иначе только выбранные приложения пойдут через VPN. Профили маршрутизации можно импортировать и экспортировать.
+
+**Темы.** В меню **Темы и персонализация** доступны 12 палитр, светлый и тёмный режим, собственные градиенты и фоны. Для импорта ZIP откройте **Фон → Пакеты тем**. На Android 13+ можно добавить собственный AGSL-шейдер во вкладке **Нимб**.
+
+| Для авторов | Описание | Пример задания для ИИ |
+| :--- | :--- | :--- |
+| Темы и фоны | [Формат пакета](THEME-PACKS.md) | [Создать тему](docs/prompts/theme-pack-prompt.md) |
+| Нимб кнопки | [Руководство по AGSL](HALO-SHADERS.md) | [Создать шейдер](docs/prompts/halo-shader-prompt.md) |
+
+Пакеты с персонажами в приложение не входят. Используйте только свои материалы или те, на использование и распространение которых у вас есть права.
+
+<details>
+<summary><strong>Как проверить подпись и что делать, если APK не устанавливается</strong></summary>
+
+Скачивайте файлы только со [страницы релизов Noctwade](https://github.com/nockwade/Noctwade/releases). Сравните SHA-256 файла с [SHA256SUMS](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/SHA256SUMS) для той же версии. Отдельно проверьте сертификат через Android SDK Build Tools:
+
+```sh
+apksigner verify --print-certs Noctwade-2.1.2-arm64-v8a.apk
+```
+
+SHA-256 **сертификата**, который проверяет и встроенный обновлятор:
+
+```text
+65c97c27b88e53e24c60e1b4d6b62224a125d0f01cdcda0c847662b4a7f3e319
+```
+
+При несовпадении подписи не устанавливайте файл. Проверьте версию Android, полноту загрузки и архитектуру устройства. Если установлена тестовая версия с другой подписью, сначала экспортируйте профили и проверьте, что копия сохранилась. Такие версии нельзя обновить поверх существующей установки.
+
+</details>
+
+## English
+
+**Noctwade** is an unofficial Android proxy client based on [ThroneForAndroid v2.1.2](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.2) and sing-box. It is not affiliated with or supported by Throne or SagerNet. Built with AI assistance, licensed under GPL-3.0. No subscription or servers are included.
+
+[Download ARM64](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-arm64-v8a.apk) · [Universal APK](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-universal.apk) · [All releases](https://github.com/nockwade/Noctwade/releases) · [Checksums](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/SHA256SUMS)
+
+Install on Android 7.0 or newer, tap **+** to add your profile or subscription, select a server and connect. Star individual servers, filter favorites across groups, review subscription changes and configure per-app routing. Choose a palette or import [your own theme](THEME-PACKS.md) or [halo shader](HALO-SHADERS.md). Only share artwork you have permission to distribute.
+
+Export your profiles before upgrading. Android cloud backup is disabled for the app; direct device transfer is available on Android 12+. The package is `com.noctwade.android`. Check the APK against `SHA256SUMS` and the certificate fingerprint above. A build signed with a different key cannot update an existing installation.
+
+## Лицензия и авторство
+
+Noctwade — **неофициальный форк** [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid/tree/5501bf323e0e1960a7f5b7cb31cef64b8c0e44f9). Авторы Throne и SagerNet его не поддерживают. Не направляйте им отчёты об ошибках этого форка. Изменения распространяются на условиях GNU GPL v3.0. У сторонних компонентов свои лицензии.
+
+[LICENSE](LICENSE) · [AUTHORS](AUTHORS) · [Сторонние материалы](THIRD-PARTY.md) · [README оригинала](README.upstream.md)
 
 ## Made with AI / Создано с помощью нейросетей
 
@@ -56,46 +101,23 @@ This fork was developed with heavy use of AI assistants (an AI coding assistant,
 - **Claude (Anthropic)** and **Codex (OpenAI)** — AI assistants used to write and check code and assets; they are tools, not independent authors, and their output was directed and reviewed by the maintainer.
 - **[throneproj / Throne](https://github.com/throneproj/ThroneForAndroid)**, **SagerNet / NekoBox** and the upstream contributors — the original application (GPL-3.0); see [AUTHORS](AUTHORS) and the git history.
 
-## Download and verify / Скачать и проверить
-
-Releases: <https://github.com/nockwade/Noctwade/releases>. Download only from there.
-
-1. Compare the SHA-256 of the APK with `SHA256SUMS` from the same release.
-2. Check the signing certificate:
-
-```
-apksigner verify --print-certs Noctwade-2.0.6-arm64-v8a.apk
-```
-
-The certificate SHA-256 must be:
-
-```
-65c97c27b88e53e24c60e1b4d6b62224a125d0f01cdcda0c847662b4a7f3e319
-```
-
-If the fingerprint differs, the file is not an official Noctwade build. The in-app updater pins this certificate. Builds are signed with a release key (not the public Android debug key); the key is held only by the maintainer.
-
-- Package: `com.noctwade.android`; Android 7.0 (API 24) or newer. Files: `arm64-v8a` (most phones), `armeabi-v7a` (old and low-end phones with a 32-bit system), `x86_64` (emulators, Chromebooks), and `universal` (all of them in one file, bigger: take it when you are not sure which one you need).
-- **"App not installed as it is incompatible with your phone"**: the installer's message is generic. Check, in order: the file is whole (its size and SHA-256 match `SHA256SUMS`; re-download it, a half-downloaded or renamed file fails this way); the phone has Android 7.0 or newer; the file's ABI is in the phone (`arm64-v8a` for almost every phone made after 2017, `armeabi-v7a` for a 32-bit system; the `universal` file has all of them); a copy of the app signed with another key is not installed (uninstall it, export profiles first). On Xiaomi / POCO (HyperOS, MIUI) also try installing from a file manager instead of a browser's download popup, and turn off "MIUI optimization" / "Install via USB" limits if they are on.
-- It installs next to Throne (different package). It updates over Noctwade 2.0.4 and 2.0.5. It cannot update a build signed with another key: uninstall such a build first (export profiles first).
-
 ## Build from source / Сборка
 
-Requirements: JDK 17+ (21 used), Android SDK 35, Go (see `core/go.mod` of the core) for the core library.
+Requirements: JDK 17+ (21 used), Android SDK 36 (target 35), Go (see `core/go.mod` of the core) for the core library.
 
 1. Build the core: the app embeds `ThroneCore.aar` (Go, gomobile, targets `android/arm64,android/arm,android/amd64`) built from [throneproj/Throne](https://github.com/throneproj/Throne) at the commit in `THRONE_CORE_REF` of [nb4a.properties](nb4a.properties), see the `.github/actions/throne-core` action. Place the result at `app/libs/ThroneCore.aar`.
-2. Generate `app/src/main/assets/schema` (sing-box schema), `routeprofiles` and `sb-dashboard` like `.github/actions/*` does.
+2. Generate `app/src/main/assets/schema` (sing-box schema), `routeprofiles`, `rule-sets` (`buildScript/fetch_rulesets.sh`) and `sb-dashboard` like `.github/actions/*` does.
 3. Build:
 
 ```
-gradlew app:assembleOssRelease
+./gradlew app:assembleOssRelease
 ```
 
 Signing: set `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` (see `buildSrc`); pin the updater with `-Pthrone.updateSignerSha256=<cert sha256>`.
 
 ### Corresponding source of the core
 
-The core in the release APK is the **unmodified** upstream [throneproj/Throne](https://github.com/throneproj/Throne) `core/` at commit `cb89a14fed80d3cf6b3d8def99db0f488445bfdc` (sing-box v1.15.0-alpha.13 via the `throneproj/sing-box` fork, commit `6bc5c846150e`; `throneproj/sing` `e3e392877db8`, `throneproj/wireguard-go` `e11787583013`, `throneproj/xray-core` `1c6eb7771c4d`, `throneproj/utls` `f0ae7792aa1d`; see its `go.mod`). A source archive of that core and its Android build script is attached to each release as `ThroneCore-source.zip` (GPLv3 §6).
+The APK uses the **unmodified** [throneproj/Throne](https://github.com/throneproj/Throne) `core/` at `8a8bd77aacf0681e24b6111b0b5da1ff37a69629` (sing-box v1.15.0-beta.1 via `throneproj/sing-box` `fa289a3b5448`; see `core/go.mod`). For this build, use the Android build script supplied in [ThroneCore-source.zip](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/ThroneCore-source.zip) (GPLv3 §6): the ARMv7 link runs separately with `-debugtramp=2`, keeping the release's protocol tags.
 
 ## Disclaimer
 

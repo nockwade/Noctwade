@@ -361,7 +361,9 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                     try {
                         withContext(Dispatchers.IO) {
                             val id =
-                                if (DataStore.serviceState.started && DataStore.currentProfile > 0)
+                                // While connecting, currentProfile still names the previous connection (the
+                                // service sets it only once the core is up): the chosen server is shown instead.
+                                if (DataStore.serviceState.connected && DataStore.currentProfile > 0)
                                     DataStore.currentProfile
                                 else DataStore.selectedProxy
                             val profile = ProfileManager.getProfile(id)
@@ -401,10 +403,8 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                         ?.let(io.nekohasekai.sagernet.ui.noctwade.ServerPresentation::country)
                         .orEmpty()
                 )
-                ui.homeServerDetail.text =
-                    info?.let {
-                        listOf(it.group, it.type).filter(String::isNotBlank).joinToString(" · ")
-                    } ?: getString(R.string.nw_locations)
+                // Only the protocol: the subscription's name is already on the card above.
+                ui.homeServerDetail.text = info?.type?.takeIf(String::isNotBlank) ?: getString(R.string.nw_locations)
                 renderPing()
                 ui.homeServer.contentDescription =
                     getString(R.string.nw_choose_action, ui.homeServerName.text)

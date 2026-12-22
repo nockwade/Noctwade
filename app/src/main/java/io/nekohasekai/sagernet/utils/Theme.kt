@@ -2,11 +2,11 @@ package io.nekohasekai.sagernet.utils
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
-import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.SagerNet
 
 object Theme {
@@ -152,48 +152,34 @@ object Theme {
         return DataStore.appTheme == WHITE && !usingNightMode()
     }
 
-    /** The appearance choice of the character themes (light, dark or system); null before the application exists (unit tests). */
-    private fun appearanceNight(): Boolean? =
-        runCatching { app }.getOrNull()?.let { io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.forcedNight(it) }
+    const val NIGHT_AUTO_BATTERY = 3
 
-    private fun appearanceFollowsSystem(): Boolean =
-        runCatching { app }.getOrNull()?.let { io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.forcedNight(it) == null } ?: false
+    fun usingNightMode(): Boolean = usingNightMode(DataStore.nightTheme)
 
-    var currentNightMode = -1
-    fun getNightMode(): Int {
-        // Light / dark / system from the appearance settings
-        appearanceNight()?.let {
-            return if (it) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
-        }
-        if (appearanceFollowsSystem()) return AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-        if (currentNightMode == -1) {
-            currentNightMode = DataStore.nightTheme
-        }
-        return getNightMode(currentNightMode)
-    }
-
-    fun getNightMode(mode: Int): Int {
+    fun usingNightMode(mode: Int): Boolean {
+        val context = runCatching { io.nekohasekai.sagernet.ktx.app }.getOrNull()
+        if (context != null) return io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.forcedNight(context) ?: systemNightMode()
         return when (mode) {
-            0 -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            1 -> AppCompatDelegate.MODE_NIGHT_YES
-            2 -> AppCompatDelegate.MODE_NIGHT_NO
-            else -> AppCompatDelegate.MODE_NIGHT_AUTO_BATTERY
-        }
-    }
-
-    fun usingNightMode(): Boolean {
-        appearanceNight()?.let { return it }
-        if (appearanceFollowsSystem()) return io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.systemNight()
-        return when (DataStore.nightTheme) {
-            0 -> (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            0 -> systemNightMode()
             1 -> true
             2 -> false
             else -> SagerNet.power.isPowerSaveMode
         }
     }
 
-    fun applyNightTheme() {
-        AppCompatDelegate.setDefaultNightMode(getNightMode())
+    // Not the app's resources: an activity handling uiMode gets AppCompat's night mode written into resources it
+    // shares with the application, so those can keep a mode the system does not have.
+    private fun systemNightMode(): Boolean =
+        (Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    /**
+     * AppCompat gets the resolved mode instead of FOLLOW_SYSTEM / AUTO_BATTERY, so the resources it loads always match
+     * the theme [getTheme] picked; activities recreate on the resulting uiMode change (ThemedActivity).
+     */
+    fun applyNightTheme(mode: Int = DataStore.nightTheme) {
+        AppCompatDelegate.setDefaultNightMode(
+            if (usingNightMode(mode)) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+        )
     }
 
 }

@@ -418,10 +418,10 @@ class StatsBar @JvmOverloads constructor(
                 onMainDispatcher {
                     isEnabled = true
                     setStatus(
-                        if (elapsed == ProxyEntity.LATENCY_CONNECT_ONLY) {
-                            app.getText(R.string.test_connect_ok)
-                        } else {
-                            app.getString(
+                        when (elapsed) {
+                            ProxyEntity.LATENCY_CONNECT_ONLY -> app.getText(R.string.test_connect_ok)
+                            ProxyEntity.LATENCY_INCONCLUSIVE -> app.getText(R.string.test_unknown)
+                            else -> app.getString(
                                 if (DataStore.testUrl.startsWith("https://")) {
                                     R.string.connection_test_available
                                 } else {
@@ -436,13 +436,10 @@ class StatsBar @JvmOverloads constructor(
                 Logs.w(e.toString())
                 onMainDispatcher {
                     isEnabled = true
-                    setStatus(app.getText(R.string.connection_test_testing))
-
-                    activity.snackbar(
-                        app.getString(
-                            R.string.connection_test_error, e.readableMessage
-                        )
-                    ).show()
+                    val failure = app.getString(R.string.connection_test_error, e.readableMessage)
+                    setStatus(failure)
+                    // The status keeps to one line: the snackbar shows a long error in full.
+                    activity.snackbar(failure).show()
                 }
             }
             // After the test, not beside it: one request at a time through the running connection.

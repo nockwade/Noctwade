@@ -31,6 +31,7 @@ import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.ui.noctwade.ConnectionImportDialog
 import io.nekohasekai.sagernet.ui.noctwade.NoctwadeDialogs
 import io.nekohasekai.sagernet.ui.noctwade.NoctwadeServersAdapter
+import io.nekohasekai.sagernet.ui.noctwade.ServerListState
 import io.nekohasekai.sagernet.ui.noctwade.ServerListItem
 import io.nekohasekai.sagernet.ui.noctwade.SubscriptionQuota
 import io.nekohasekai.sagernet.ui.profile.profileSettingsIntent
@@ -72,7 +73,9 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
     private var loadJob: Job? = null
     private var selectionJob: Job? = null
     private var groups = emptyList<ServerGroup>()
-    private val collapsed = mutableSetOf<Long>()
+    private lateinit var listState: ServerListState
+    private var favoritesOnly = false
+    private val filtering get() = favoritesOnly || query.isNotBlank()
     private var query = ""
     private var focusGroup = 0L
     private var searchBack: OnBackPressedCallback? = null
@@ -93,8 +96,16 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
         val ui = LayoutNoctwadeServersBinding.bind(view)
         binding = ui
         loaded = false
-        collapsed.clear()
-        savedInstanceState?.getLongArray("collapsed")?.let { collapsed.addAll(it.toList()) }
+        listState = ServerListState(requireContext())
+        favoritesOnly = savedInstanceState?.getBoolean("favoritesOnly") == true
+        updateFavoriteFilter()
+        ui.serversFavorites.setOnClickListener {
+            favoritesOnly = !favoritesOnly
+            listState.resetFilter()
+            updateFavoriteFilter()
+            if (loaded) renderRows()
+        }
+        NoctwadeMotion.press(ui.serversFavorites)
         query = savedInstanceState?.getString("query").orEmpty()
         focusGroup = if (savedInstanceState == null) arguments?.getLong("focusGroup") ?: 0 else 0
         adapter =
@@ -102,7 +113,7 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                 ::selectServer,
                 ::showServerActions,
                 { id ->
-                    if (!collapsed.add(id)) collapsed.remove(id)
+                    listState.toggle(id, filtering)
                     renderRows()
                 },
                 ::pingServer,
@@ -110,6 +121,7 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                 ::refreshGroup,
                 ::testGroup,
                 ::togglePick,
+                ::toggleFavorite,
             )
         ui.serversList.layoutManager = LinearLayoutManager(requireContext())
         ui.serversList.adapter = adapter
@@ -191,11 +203,13 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
         ui.serversQuery.setText(query)
         setSearchVisible(savedInstanceState?.getBoolean("searching") == true, false)
         ui.serversQuery.doAfterTextChanged {
+            listState.resetFilter()
             query = it?.toString().orEmpty()
             if (loaded) renderRows()
         }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                listState.reload()
                 loadGroups()
                 ProfilesDbWatcher(::loadGroups, ::loadGroups).start(this)
                 launch { TestSessionClient.state.collect(::renderTest) }
@@ -217,9 +231,24 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putLongArray("collapsed", collapsed.toLongArray())
+        outState.putBoolean("favoritesOnly", favoritesOnly)
         outState.putString("query", query)
         outState.putBoolean("searching", binding?.serversQuery?.isVisible == true)
+    }
+
+    private fun updateFavoriteFilter() {
+        val button = binding?.serversFavorites ?: return
+        button.setImageResource(if (favoritesOnly) R.drawable.nw_star_on else R.drawable.nw_star)
+        button.contentDescription = getString(if (favoritesOnly) R.string.nw_all_servers else R.string.nw_favorites)
+        button.isSelected = favoritesOnly
+    }
+
+    private fun toggleFavorite(server: ServerListItem.Server) {
+        if (server.label) return
+        mutate {
+            if (server.favorite) ProfileManager.unpinProfiles(server.groupId, listOf(server.id))
+            else ProfileManager.pinProfiles(server.groupId, listOf(server.id))
+        }
     }
 
     private fun setSearchVisible(visible: Boolean, focus: Boolean = true) {
@@ -257,6 +286,7 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                             val members = SagerDatabase.proxyDao.getAll().groupBy { it.groupId }
                             allGroups.map { group ->
                                 val name = group.displayName()
+                                val favorites = group.pinned.toHashSet()
                                 val quota = SubscriptionQuota.from(context, group)
                                 val list =
                                     members[group.id]
@@ -305,6 +335,8 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                                                 "$title $name $detail $country $countryName"
                                                     .lowercase(Locale.ROOT),
                                                 security,
+                                                io.nekohasekai.sagernet.outbound.ServerLabel.isLabel(profile.outbound),
+                                                favorite = profile.id in favorites,
                                             )
                                         }
                                 val description =
@@ -353,18 +385,11 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                     order == io.nekohasekai.sagernet.ui.noctwade.ServerListOrder.Mode.PING &&
                         frozenPingOrder != null
                 )
-                    group.servers.sortedBy { frozenPingOrder?.get(it.id) ?: Int.MAX_VALUE }
+                    group.servers.filterNot { it.label }.sortedBy { frozenPingOrder?.get(it.id) ?: Int.MAX_VALUE }
                 else io.nekohasekai.sagernet.ui.noctwade.ServerListOrder.sort(group.servers, order)
-            val members =
-                if (needle.isEmpty() || needle in group.name.lowercase(Locale.ROOT)) ordered
-                else ordered.filter { needle in it.search }
-            if (
-                needle.isNotEmpty() &&
-                    members.isEmpty() &&
-                    needle !in group.name.lowercase(Locale.ROOT)
-            )
-                continue
-            val expanded = group.id !in collapsed
+            val members = if (filtering) listState.matches(ordered, needle, favoritesOnly) else ordered
+            if (members.isEmpty() && (favoritesOnly || needle !in group.name.lowercase(Locale.ROOT))) continue
+            val expanded = listState.expanded(group.id, filtering)
             rows.add(
                 ServerListItem.Group(
                     group.id,
@@ -372,14 +397,14 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                     group.detail,
                     expanded,
                     group.subscription,
-                    group.servers.size,
-                    members.size,
+                    group.servers.count { !it.label },
+                    members.count { !it.label },
                 )
             )
             if (expanded) rows.addAll(members)
         }
         if (rows.isEmpty() || groups.all { it.servers.isEmpty() })
-            rows.add(ServerListItem.Empty(needle.isNotEmpty()))
+            rows.add(ServerListItem.Empty(needle.isNotEmpty(), favorites = favoritesOnly))
         val target = focusGroup
         adapter?.submitList(rows) {
             if (target > 0 && focusGroup == target) {
@@ -431,7 +456,10 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
             else main?.snackbar(R.string.nw_ping_busy)?.show()
             return
         }
-        val ids = groups.firstOrNull { it.id == groupId }?.servers?.map { it.id }.orEmpty()
+        // Headings from the subscription are no servers: nothing to ping.
+        val servers = groups.firstOrNull { it.id == groupId }?.servers.orEmpty()
+        val ids = listState.matches(servers, query.trim().lowercase(Locale.ROOT), favoritesOnly)
+            .filterNot { it.label }.map { it.id }
         if (ids.isEmpty()) {
             main?.snackbar(R.string.nw_empty_servers)?.show()
             return
@@ -501,7 +529,7 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
 
     /** Every server in view, or none when they are all picked already. */
     private fun pickAll() {
-        val shown = adapter?.currentList.orEmpty().filterIsInstance<ServerListItem.Server>().map { it.id }
+        val shown = adapter?.currentList.orEmpty().filterIsInstance<ServerListItem.Server>().filterNot { it.label }.map { it.id }
         if (shown.isNotEmpty() && picked.containsAll(shown)) picked.removeAll(shown.toSet()) else picked.addAll(shown)
         updatePicking()
     }
@@ -590,8 +618,21 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
             this,
             anchor,
             buildList {
-                if (group.subscription)
+                if (group.subscription) {
                     add(NoctwadeDialogs.Action(R.string.nw_refresh_group) { refreshGroup(group.id) })
+                    add(NoctwadeDialogs.Action(R.string.nw_refresh_changes) {
+                        if (group.id !in SubscriptionClient.states.value)
+                            SubscriptionClient.refreshWithReport(group.id)
+                    })
+                }
+                add(
+                    NoctwadeDialogs.Action(R.string.grp_edit_group) {
+                        editor.launch(
+                            android.content.Intent(requireContext(), GroupSettingsActivity::class.java)
+                                .putExtra(GroupSettingsActivity.EXTRA_GROUP_ID, group.id)
+                        )
+                    }
+                )
                 add(
                     NoctwadeDialogs.Action(R.string.nw_rename_group) {
                         NoctwadeDialogs.groupName(this@NoctwadeServersFragment, group.name) { name

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.addCallback
@@ -54,6 +55,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.IdentityHashMap
+import io.nekohasekai.sagernet.ktx.scrollToPositionAnimated
 
 /**
  * A route profile: name, default outbound, the remote source of a remote profile, its DNS, and the ordered rule list
@@ -70,18 +72,15 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
         const val EXTRA_PROFILE_JSON = "profile"
         const val EXTRA_SAVED_ID = "savedId"
 
-        private val RULE_NAME = Regex("rule_(\\d{1,6})")
-
         private const val DISABLED_ALPHA = 0.5f
+    }
 
-        fun nextRuleName(rules: List<RouteRule>): String {
-            val used = rules.mapTo(HashSet()) { it.name }
-            var n = rules.mapNotNull { RULE_NAME.matchEntire(it.name)?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 0
-            do {
-                n++
-            } while ("rule_$n" in used)
-            return "rule_$n"
-        }
+    /** RouteRulesPage::addRule: "Rule N", with the smallest N no rule is named after. */
+    private fun nextRuleName(rules: List<RouteRule>): String {
+        val taken = rules.mapTo(HashSet()) { it.name }
+        var n = 1
+        while (getString(R.string.route_rule_default_name, n) in taken) n++
+        return getString(R.string.route_rule_default_name, n)
     }
 
     class EditorModel : ViewModel() {
@@ -166,15 +165,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
                 val p = when {
                     id > 0L -> RouteManager.get(id)
                     json != null -> RouteJson.profileFromJson(json).apply { this.id = 0L }
-                    else -> RouteProfile().apply {
-                        is_remote = remote
-                        // RouteItem.cpp:61-67 seeds an empty profile with the DNS hijack rule.
-                        if (!remote) rules.add(RouteRule().apply {
-                            name = "dns-hijack"
-                            protocol = "dns"
-                            action = "hijack-dns"
-                        })
-                    }
+                    else -> RouteProfile().apply { is_remote = remote }
                 } ?: return@withContext null
                 nameRules(p)
                 Loaded(
@@ -215,7 +206,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
     private fun ruleIssues(rule: RouteRule): List<RuleIssue> = issueCache.getOrPut(rule) {
         val env = ruleEnv ?: RuleEnv(model.catalog, RuleEnv.storedProfiles()).also { ruleEnv = it }
         try {
-            rule.validate(env)
+            rule.editorIssues(env)
         } catch (e: Exception) {
             Logs.w(e)
             emptyList()
@@ -244,12 +235,27 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
                 headerAdapter.itemCount + rawAdapter.itemCount + titleAdapter.itemCount + index
             }
         }
-        list.smoothScrollToPosition(position)
+        list.scrollToPositionAnimated(position)
     }
 
+    /** routeItemNameRules(dedupe = true): unnamed custom rules become "Rule N", and a repeated name gets " (2)", " (3)". */
     private fun nameRules(p: RouteProfile) {
-        p.rules.forEach{it.normalizeActionOptions()}
-        for (rule in p.rules) if (rule.name.isBlank()) rule.name = nextRuleName(p.rules)
+        p.rules.forEach { it.normalizeActionOptions() }
+        val custom = RuleType.CUSTOM.id
+        val taken = p.rules.filter { it.type != custom }.mapTo(HashSet()) { it.name }
+        var next = 1
+        for (rule in p.rules) {
+            if (rule.type != custom) continue
+            if (rule.name.isBlank()) {
+                while (getString(R.string.route_rule_default_name, next) in taken) next++
+                rule.name = getString(R.string.route_rule_default_name, next)
+            } else {
+                val base = rule.name
+                var n = 2
+                while (rule.name in taken) rule.name = "$base (${n++})"
+            }
+            taken.add(rule.name)
+        }
     }
 
     private fun appLabels(packages: Collection<String>): Map<String, String> {
@@ -283,6 +289,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
         if (model.profile?.is_raw == true) {
             menu.removeItem(R.id.action_add_rule)
             menu.removeItem(R.id.action_apply)
+            menu.removeItem(R.id.action_route_tester)
         }
         return true
     }
@@ -291,6 +298,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
         when (item.itemId) {
             R.id.action_add_rule -> addRule()
             R.id.action_apply -> save()
+            R.id.action_route_tester -> openTester()
             else -> return super.onOptionsItemSelected(item)
         }
         return true
@@ -299,6 +307,19 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
     override fun onSupportNavigateUp(): Boolean {
         close()
         return true
+    }
+
+    /** Unsaved edits travel along as a draft, so the test walks the rules on screen. */
+    private fun openTester() {
+        val p = model.profile ?: return
+        val intent = Intent(this, RouteTesterActivity::class.java)
+        if (model.dirty || p.id <= 0L) {
+            val draft = p.copy().apply { name = name.trim() }
+            intent.putExtra(RouteTesterActivity.EXTRA_ROUTE_DRAFT, RouteJson.profileToJson(draft))
+        } else {
+            intent.putExtra(RouteTesterActivity.EXTRA_ROUTE_ID, p.id)
+        }
+        startActivity(intent)
     }
 
     private fun close() {
@@ -344,11 +365,8 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
         }
         p.name = p.name.trim()
         if (p.is_remote) p.remote_url = p.remote_url.trim()
-        val kept = p.rules.filterNot { it.isEmpty() }
-        if (!p.is_remote && kept.isEmpty()) {
-            message(R.string.route_profile_empty_title, getString(R.string.route_profile_empty))
-            return
-        }
+        // A turned-off custom rule is kept even without conditions; on, the form refused it as catching all traffic.
+        val kept = p.rules.filterNot { it.isEmpty() && !(it.disabled && it.type == RuleType.CUSTOM.id) }
         val removed = p.rules.size - kept.size
         val toSave = p.copy().apply { rules = kept.toMutableList() }
         model.saving = true
@@ -405,7 +423,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
                     p.rules.add(rule)
                     rulesAdapter.notifyItemInserted(p.rules.size - 1)
                     countChanged()
-                    list.post { list.smoothScrollToPosition(list.adapter!!.itemCount - 1) }
+                    list.post { list.scrollToPositionAnimated(list.adapter!!.itemCount - 1) }
                 }
                 markDirty()
                 resolveNames(rule)
@@ -445,7 +463,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
             message(R.string.route_profile_invalid_url_title, getString(R.string.route_profile_invalid_url))
             return
         }
-        if (p.isEmpty()) {
+        if (p.rules.none { it.remote }) {
             doFetch()
             return
         }
@@ -456,7 +474,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
         ) { doFetch() }
     }
 
-    /** The editor's "Fetch" (RouteItem.cpp:263-346): the fetched rules replace the edited ones; the typed name stays. */
+    /** The editor's "Fetch" (RouteItem.cpp): the fetched rules replace the remote ones; local rules and the typed name stay. */
     private fun doFetch() {
         val p = model.profile ?: return
         undoManager.flush()
@@ -487,7 +505,7 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
                 model.fetching = false
                 markDirty()
                 refreshAll()
-                val loaded = getString(R.string.route_profile_fetched, p.rules.size)
+                val loaded = getString(R.string.route_profile_fetched, p.rules.count { it.remote })
                 if (warnings.isEmpty()) {
                     message(R.string.route_profile_fetched_title, loaded)
                 } else {
@@ -531,7 +549,8 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
             binding.outboundProxy.text = OutboundIds.toName(OutboundIds.PROXY)
             binding.outboundDirect.text = OutboundIds.toName(OutboundIds.DIRECT)
             binding.outboundBlock.text = OutboundIds.toName(OutboundIds.BLOCK)
-            binding.outboundWarp.text = RouteTexts.WARP_BYPASS
+            binding.outboundWarp.text = getString(R.string.route_outbound_no_exit)
+            androidx.appcompat.widget.TooltipCompat.setTooltipText(binding.outboundWarp, getString(R.string.route_outbound_no_exit_hint))
             // Validation::Form: typing clears a field's mark, leaving the field checks it again.
             binding.name.doAfterTextChanged {
                 if (updating) return@doAfterTextChanged
@@ -717,6 +736,9 @@ class RouteProfileActivity : ThemedActivity(R.layout.layout_route_profile) {
                 rule.disabled = !binding.ruleEnabled.isChecked
                 markDirty()
                 bindDisabled(rule)
+                // A disabled rule only warns.
+                issueCache.remove(rule)
+                bindIssues(ruleIssues(rule))
             }
         }
 

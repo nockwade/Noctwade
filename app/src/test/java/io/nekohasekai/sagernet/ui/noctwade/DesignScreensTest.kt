@@ -218,6 +218,7 @@ class DesignScreensTest {
                 ping,
                 "$name $country",
                 "REALITY",
+                favorite = id == 12L,
             )
         adapter.submitList(
             listOf(

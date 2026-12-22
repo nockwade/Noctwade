@@ -20,9 +20,9 @@ import kotlinx.coroutines.launch
 @Database(
     entities = [
         ProxyGroup::class, ProxyEntity::class, RouteProfileEntity::class, RouteRuleEntity::class,
-        SettingEntry::class, MarkerEntity::class,
+        SettingEntry::class, MarkerEntity::class, IpListEntity::class, IpListEntryEntity::class, IpScanEntity::class,
     ],
-    version = 19,
+    version = 23,
     autoMigrations = [
         AutoMigration(from = 8, to = 9),
         AutoMigration(from = 12, to = 13),
@@ -173,6 +173,56 @@ abstract class SagerDatabase : RoomDatabase() {
             }
         }
 
+        /** 19 -> 20: groups.pinned_json (35abd923) and profiles.service_checks (6e2063c4). */
+        val MIGRATION_19_20: Migration = object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `pinned_json` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `profiles` ADD COLUMN `service_checks` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /**
+         * 20 -> 21: route_profiles.remote_rules (870c720b), NULL so existing profiles read with the legacy rule origins,
+         * and groups.show_services (1c4d920a).
+         */
+        val MIGRATION_20_21: Migration = object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `route_profiles` ADD COLUMN `remote_rules` TEXT")
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `show_services` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /**
+         * 21 -> 22: profiles / groups.endpoint_json, groups.visible_columns and custom_order_json, route_profiles
+         * .display_order (all rows 0, so they keep their id order) and the scanner's IP list tables (GroupsRepo.cpp,
+         * RouteRepo.cpp, IpListsRepo.cpp, IpScansRepo.cpp).
+         */
+        val MIGRATION_21_22: Migration = object : Migration(21, 22) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `profiles` ADD COLUMN `endpoint_json` TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `endpoint_json` TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `visible_columns` INTEGER NOT NULL DEFAULT 79")
+                // The columns test_items_to_show showed; unknown values showed everything (TestShowItems.of).
+                db.execSQL(
+                    "UPDATE `groups` SET `visible_columns` = CASE `test_items_to_show` " +
+                        "WHEN 1 THEN 79 WHEN 2 THEN 95 WHEN 3 THEN 111 ELSE 127 END"
+                )
+                db.execSQL("ALTER TABLE `groups` ADD COLUMN `custom_order_json` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `route_profiles` ADD COLUMN `display_order` INTEGER NOT NULL DEFAULT 0")
+                IpListSchema.create(db)
+            }
+        }
+
+        /**
+         * 22 -> 23: groups.endpoint_json is cleared, as groups have no endpoint source (f7dfa97c). The column stays:
+         * dropping it would rebuild the table.
+         */
+        val MIGRATION_22_23: Migration = object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("UPDATE `groups` SET `endpoint_json` = '{}' WHERE `endpoint_json` != '{}'")
+            }
+        }
+
         /** Configs.cpp:35-39: a new database starts with an ordinary group named "Default". */
         private val callback = object : RoomDatabase.Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
@@ -180,9 +230,11 @@ abstract class SagerDatabase : RoomDatabase() {
             }
         }
 
+        /** test_items_to_show 1 (NONE) mirrors the default visible_columns 79. */
         private fun insertDefaultGroup(db: SupportSQLiteDatabase) {
             db.execSQL(
-                "INSERT INTO `groups` (`name`, `display_order`) SELECT ?, 1 WHERE NOT EXISTS (SELECT 1 FROM `groups`)",
+                "INSERT INTO `groups` (`name`, `display_order`, `test_items_to_show`) SELECT ?, 1, 1 " +
+                    "WHERE NOT EXISTS (SELECT 1 FROM `groups`)",
                 arrayOf<Any?>(defaultGroupName())
             )
         }
@@ -192,7 +244,10 @@ abstract class SagerDatabase : RoomDatabase() {
         @OptIn(DelicateCoroutinesApi::class)
         private fun buildProfileDatabase(): SagerDatabase =
             Room.databaseBuilder(SagerNet.application, SagerDatabase::class.java, Key.DB_PROFILE)
-                .addMigrations(MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_17_18, MIGRATION_18_19)
+                .addMigrations(
+                    MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20,
+                    MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
+                )
                 .addCallback(callback)
                 // both processes use the file: WAL lets readers in either one run while the other writes
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
@@ -219,6 +274,8 @@ abstract class SagerDatabase : RoomDatabase() {
                 buildProfileDatabase()
             }
             SagerNet.application.deleteDatabase(LEGACY_SETTINGS_DB)
+            runCatching { DataStore.migrateSettings(opened.openHelper.writableDatabase) }
+                .onFailure { Log.w(TAG, "settings migration failed", it) }
             opened
         }
 
@@ -246,6 +303,8 @@ abstract class SagerDatabase : RoomDatabase() {
         val routeDao get() = instance.routeDao()
         val settingsDao get() = instance.settingsDao()
         val markerDao get() = instance.markerDao()
+        val ipListDao get() = instance.ipListDao()
+        val ipScanDao get() = instance.ipScanDao()
 
     }
 
@@ -254,5 +313,7 @@ abstract class SagerDatabase : RoomDatabase() {
     abstract fun routeDao(): RouteDao
     abstract fun settingsDao(): SettingEntry.Dao
     abstract fun markerDao(): MarkerEntity.Dao
+    abstract fun ipListDao(): IpListDao
+    abstract fun ipScanDao(): IpScanDao
 
 }

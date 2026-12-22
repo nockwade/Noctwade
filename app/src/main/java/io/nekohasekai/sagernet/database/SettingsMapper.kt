@@ -6,6 +6,7 @@ import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.OutboundChecks
 import io.nekohasekai.sagernet.outbound.OutboundFactory
+import io.nekohasekai.sagernet.outbound.common.upgradeXrayConfig
 import io.nekohasekai.sagernet.outbound.config.GeneratorSettings
 import io.nekohasekai.sagernet.outbound.config.MemberCheck
 import io.nekohasekai.sagernet.outbound.config.RoutingInput
@@ -44,6 +45,9 @@ object SettingsMapper {
 
     /** GroupsRepo / ProfilesRepo for the auto-selector plan; each group is read once per store. */
     fun selectorStore(): SelectorStore = DatabaseSelectorStore()
+
+    /** The core half of IsValid where the core is loaded (:bg), else null. */
+    fun memberCheck(): MemberCheck? = if (SagerNet.application.isBgProcess) CoreMemberCheck else null
 
     /** The outbound layer's lookups into the database (autoselector.cpp:9-15 DisplayAddress); once per process. */
     fun installOutboundHooks() {
@@ -109,6 +113,7 @@ object SettingsMapper {
             adblockEnable = DataStore.adblockEnable,
             enableDnsRouting = routeDns.enableDnsRouting,
             enableTunRouting = DataStore.enableTunRouting,
+            killSwitch = DataStore.killSwitch,
             trafficStats = DataStore.enableStats,
             apiPort = DataStore.coreBoxApiPort,
             apiSecret = DataStore.coreBoxApiSecret,
@@ -119,7 +124,7 @@ object SettingsMapper {
             xrayLogLevel = DataStore.xrayLogLevel,
             testUrl = DataStore.testUrl,
             directTestUrl = DataStore.directTestUrl,
-            enableWarp = DataStore.enableWarp,
+            exitThrough = DataStore.exitThrough,
             warpMode = DataStore.warpMode,
             warpEp = DataStore.warpEp,
             warpPrivateKey = DataStore.warpPrivateKey,
@@ -192,8 +197,14 @@ object SettingsMapper {
 
         private fun load(gid: Long): SelectorGroup? {
             val group = (if (gid > 0) SagerDatabase.groupDao.getById(gid) else null) ?: return null
-            val members = SagerDatabase.proxyDao.getByGroup(gid).map {
-                SelectorMember(it.id, it.outbound, it.latency, it.latencyAt, it.testCountry.orEmpty())
+            val rows = SagerDatabase.proxyDao.getByGroup(gid).associateBy { it.id }
+            // Group::DisplayedProfiles (AutoSelectorPlan.cpp): the pins, then the kept sort or the custom order.
+            val ids = rows.keys.toList()
+            val arrangement = if (group.keepsSorted()) ids else ProfileManager.orderedMembers(group.customOrder, ids)
+            val pins = group.pinned.filterTo(LinkedHashSet()) { it in rows }
+            val members = (pins.toList() + arrangement.filter { it !in pins }).map { id ->
+                val row = rows.getValue(id)
+                SelectorMember(row.id, row.outbound, row.latency, row.latencyAt, row.testCountry.orEmpty())
             }
             val landing = group.landingProxyId.takeIf { it > 0 } ?: -1L
             val front = group.frontProxyId.takeIf { it > 0 } ?: -1L
@@ -227,6 +238,7 @@ object SettingsMapper {
                 outbound.isXrayFullConfig() -> {
                     val config = (outbound as Custom).configObject()
                     config.remove("inbounds")
+                    upgradeXrayConfig(config)
                     try {
                         Mobile.checkXrayConfig(config.toCompact())
                         null

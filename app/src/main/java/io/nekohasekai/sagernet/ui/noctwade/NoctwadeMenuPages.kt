@@ -84,7 +84,7 @@ class NoctwadeToolsMenuFragment : NoctwadeMenuPage() {
                 R.id.nav_logcat to R.drawable.nw_terminal,
                 R.id.nav_live_graphs to R.drawable.nw_chart,
                 R.id.nav_traffic to R.drawable.nw_chart,
-                R.id.nav_tools to R.drawable.nw_tools,
+                R.id.nav_backup to R.drawable.nw_backup,
                 R.id.nav_faq to R.drawable.nw_book,
             )
         for (i in 0 until menu.size()) {

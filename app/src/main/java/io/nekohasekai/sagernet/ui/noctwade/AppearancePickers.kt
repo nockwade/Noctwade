@@ -55,7 +55,7 @@ internal object AppearancePickers {
             val c = cell()
             val chosen = selected()
             label.textSize = c * .36f
-            for (i in Swatches.colors.indices) {
+            for (i in 0 until Swatches.READY) {
                 val cx = (i / Swatches.TONES + .5f) * c
                 val cy = (i % Swatches.TONES + .5f) * c
                 paint.color = Swatches.colors[i]
@@ -208,29 +208,104 @@ internal object AppearancePickers {
         return dialog
     }
 
-    /** Main and second theme colour. */
+    /**
+     * Main and second theme colour, each picked freely like in a paint program: a saturation / brightness plane, a hue
+     * bar, R / G / B and a hex field, with the ready swatches below as shortcuts. The theme is built from a fine grid
+     * of colours (every 7.5 degrees of hue in eight tones, and greys); the preview shows the one it will use.
+     */
     fun palette(context: Context, accent: Int, second: Int, done: (Int, Int) -> Unit) {
-        var a = accent
-        var s = second
+        val picked = intArrayOf(Swatches.colors[accent], Swatches.colors[second])
+        var current = 0
         val card = card(context)
         val bar = preview(context)
-        fun refresh() = paintPreview(bar, intArrayOf(Swatches.colors[a], Swatches.colors[s]), 0)
+        val tabs = LinearLayout(context)
+        val tabViews = ArrayList<TextView>()
+        lateinit var editor: ColorEditor
+        lateinit var swatches: SwatchGrid
+        fun snapped(i: Int) = Swatches.colors[Swatches.nearest(picked[i])]
+        fun refresh() {
+            paintPreview(bar, intArrayOf(snapped(0), snapped(1)), 0)
+            tabViews.forEachIndexed { i, tab ->
+                val on = i == current
+                tab.setTextColor(if (on) NoctwadeTheme.text(context) else NoctwadeTheme.muted(context))
+                tab.background =
+                    GradientDrawable().apply {
+                        cornerRadius = dp(context, 100).toFloat()
+                        setColor(if (on) ColorUtils.setAlphaComponent(NoctwadeTheme.accent(context), 46) else Color.TRANSPARENT)
+                        setStroke(dp(context, 1), if (on) NoctwadeTheme.accent(context) else ColorUtils.setAlphaComponent(NoctwadeTheme.muted(context), 70))
+                    }
+                val dot =
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(snapped(i))
+                        setStroke(dp(context, 1), ColorUtils.setAlphaComponent(NoctwadeTheme.text(context), 90))
+                        setSize(dp(context, 18), dp(context, 18))
+                    }
+                tab.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
+            }
+            swatches.invalidate()
+        }
+        for ((i, label) in listOf(R.string.nw_colors_main, R.string.nw_colors_second).withIndex()) {
+            val tab =
+                TextView(context).apply {
+                    setText(label)
+                    textSize = 14f
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    gravity = Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    compoundDrawablePadding = dp(context, 8)
+                    setPadding(dp(context, 12), 0, dp(context, 12), 0)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        current = i
+                        editor.setColor(picked[i])
+                        refresh()
+                    }
+                }
+            tabViews += tab
+            tabs.addView(tab, LinearLayout.LayoutParams(0, dp(context, 44), 1f).apply { if (i == 0) marginEnd = dp(context, 8) })
+        }
+        editor = ColorEditor(context, picked[0]) { color ->
+            picked[current] = color
+            refresh()
+        }
+        swatches =
+            SwatchGrid(context, { (0 until Swatches.READY).filter { Swatches.colors[it] == picked[current] } }) { index ->
+                picked[current] = Swatches.colors[index]
+                editor.setColor(picked[current])
+                refresh()
+            }
         card.addView(title(context, R.string.nw_colors_custom))
-        card.addView(bar, LinearLayout.LayoutParams(-1, dp(context, 36)))
-        card.addView(caption(context, R.string.nw_colors_main))
-        val main = SwatchGrid(context, { listOf(a) }) { a = it; refresh() }
-        card.addView(main, LinearLayout.LayoutParams(-1, -2))
-        card.addView(caption(context, R.string.nw_colors_second))
-        val second = SwatchGrid(context, { listOf(s) }) { s = it; refresh() }
-        card.addView(second, LinearLayout.LayoutParams(-1, -2))
+        card.addView(bar, LinearLayout.LayoutParams(-1, dp(context, 48)))
+        card.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(context, 14) })
+        card.addView(editor, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(context, 10) })
+        card.addView(caption(context, R.string.nw_gradient_ready))
+        card.addView(swatches, LinearLayout.LayoutParams(-1, -2))
         refresh()
         lateinit var dialog: AlertDialog
         card.addView(buttons(context, { dialog.dismiss() }) {
             dialog.dismiss()
-            done(a, s)
+            done(Swatches.nearest(picked[0]), Swatches.nearest(picked[1]))
         })
-        dialog = show(context, card)
+        dialog = show(context, scrolling(context, card), 440)
     }
+
+    /** A tall card scrolls inside itself on short screens; its gradient and rounded corners stay on the outside. */
+    private fun scrolling(context: Context, card: LinearLayout): View =
+        android.widget.ScrollView(context).apply {
+            isVerticalScrollBarEnabled = false
+            background = card.background
+            card.background = null
+            clipToOutline = true
+            outlineProvider =
+                object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, dp(context, 28).toFloat())
+                    }
+                }
+            addView(card)
+        }
 
     /**
      * Up to four colours of any RGB value, and a direction. The chosen colour is edited with the full picker (plane,

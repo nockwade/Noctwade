@@ -4,6 +4,7 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.BuildResult
 import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.SecurityInfo
 import io.nekohasekai.sagernet.outbound.SecurityLevel
 import io.nekohasekai.sagernet.outbound.common.XrayMultiplex
@@ -13,10 +14,12 @@ import io.nekohasekai.sagernet.outbound.common.stripXrayDialerState
 import io.nekohasekai.sagernet.outbound.common.stripXrayFinalmaskKeyLog
 import io.nekohasekai.sagernet.outbound.common.withXrayDownloadLeg
 import io.nekohasekai.sagernet.outbound.common.xrayDownloadLeg
+import io.nekohasekai.sagernet.outbound.common.xrayTlsPinsPeer
 import io.nekohasekai.sagernet.outbound.import.ClashProxy
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.json.jsonObjectOf
+import io.nekohasekai.sagernet.outbound.link.Base64Strict
 import io.nekohasekai.sagernet.outbound.link.LinkBuilder
 import io.nekohasekai.sagernet.outbound.link.LinkParser
 import io.nekohasekai.sagernet.validation.Issue
@@ -32,7 +35,10 @@ val xrayFlows = listOf("xtls-rprx-vision", "xtls-rprx-vision-udp443")
 
 /** The Checks of xrayVless.h. */
 object XrayVlessChecks {
-    /** Xray infra/conf/vless.go: "none" or mlkem768x25519plus.<native|xorpub|random>.<1rtt|0rtt>.<parts>, parts of 20+ chars being keys. */
+    /**
+     * "none" or mlkem768x25519plus.<native|xorpub|random>.<1rtt|0rtt>.<padding>.<keys>. Also runs the key and padding checks
+     * Xray leaves to outbound start, where one bad string fails the whole instance (Throne #2165).
+     */
     @JvmStatic
     fun xrayVlessEncryption(encryption: String): String {
         if (encryption.isEmpty()) return vtr(R.string.validation_xray_vless_encryption_none)
@@ -41,12 +47,58 @@ object XrayVlessChecks {
         if (parts.size < 4 || parts[0] != "mlkem768x25519plus") return vtr(R.string.validation_xray_vless_encryption_format)
         if (parts[1] != "native" && parts[1] != "xorpub" && parts[1] != "random") return vtr(R.string.validation_xray_vless_encryption_mode)
         if (parts[2] != "1rtt" && parts[2] != "0rtt") return vtr(R.string.validation_xray_vless_encryption_rtt)
-        // Shorter parts are padding specs.
+        // Parts under 20 characters are padding; Xray cuts their total length off the front, so they must lead.
+        val padding = ArrayList<String>()
+        var keys = 0
         for (i in 3 until parts.size) {
-            if (parts[i].length < 20) continue
-            if (Validation.base64Key(parts[i], 32, true, false).isEmpty() || Validation.base64Key(parts[i], 1184, true, false).isEmpty()) continue
-            return vtr(R.string.validation_xray_vless_encryption_key)
+            if (parts[i].length < 20) {
+                if (keys > 0) return vtr(R.string.validation_xray_vless_encryption_padding_order)
+                padding.add(parts[i])
+                continue
+            }
+            keys++
+            if (Validation.base64Key(parts[i], 32, true, false).isEmpty()) continue
+            if (Validation.base64Key(parts[i], 1184, true, false).isNotEmpty()) return vtr(R.string.validation_xray_vless_encryption_key)
+            if (!mlkem768KeyValid(Base64Strict.decode(parts[i].trim(), urlSafe = true))) return vtr(R.string.validation_xray_vless_encryption_mlkem)
         }
+        if (keys == 0) return vtr(R.string.validation_xray_vless_encryption_no_key)
+        return xrayVlessPaddingProblem(padding)
+    }
+
+    /** FIPS 203 modulus check, as Go's mlkem.NewEncapsulationKey768: the first 1152 bytes pack 768 12-bit coefficients, each below q. */
+    private fun mlkem768KeyValid(key: ByteArray?): Boolean {
+        val q = 3329
+        if (key == null || key.size != 1184) return false
+        for (i in 0 until 1152 step 3) {
+            val b0 = key[i].toInt() and 0xFF
+            val b1 = key[i + 1].toInt() and 0xFF
+            val b2 = key[i + 2].toInt() and 0xFF
+            if ((b0 or ((b1 and 0x0F) shl 8)) >= q || ((b1 shr 4) or (b2 shl 4)) >= q) return false
+        }
+        return true
+    }
+
+    /** strconv.Atoi: digits with an optional sign, and '-' is the separator here. */
+    private fun xrayPaddingNumber(text: String): Long? {
+        val digits = text.removePrefix("+")
+        if (digits.isEmpty() || digits.any { it !in '0'..'9' }) return null
+        return digits.toLongOrNull()
+    }
+
+    /** Xray's ParsePadding: parts alternate chance-min-max lengths and gaps; only lengths count toward the cap. */
+    private fun xrayVlessPaddingProblem(padding: List<String>): String {
+        val maxTotal = 18L + 65535L
+        var total = 0L
+        for ((i, part) in padding.withIndex()) {
+            val fields = part.split('-')
+            val y = LongArray(3)
+            for (j in 0 until 3) {
+                y[j] = fields.getOrNull(j)?.let { xrayPaddingNumber(it) } ?: return vtr(R.string.validation_xray_vless_padding_format)
+            }
+            if (i == 0 && (y[0] < 100 || y[1] < 18 + 17 || y[2] < 18 + 17)) return vtr(R.string.validation_xray_vless_padding_first)
+            if (i % 2 == 0) total = minOf(total + minOf(maxOf(y[1], y[2]), maxTotal + 1), maxTotal + 1)
+        }
+        if (total > maxTotal) return vtr(R.string.validation_xray_vless_padding_total)
         return ""
     }
 
@@ -59,7 +111,7 @@ object XrayVlessChecks {
         return vtr(R.string.validation_xray_vless_vision)
     }
 
-    /** Xray runs XDRIVE only for VLESS with encryption, no flow, and Mux on (Keep Default counts: the build turns it on). */
+    /** Xray runs XDRIVE only for VLESS with encryption and no flow. */
     @JvmStatic
     fun xrayXDriveEncryption(encryption: String, network: String): String {
         if (normalizeXrayNetwork(network.trim()) != "xdrive" || XrayVless.isVlessEncrypted(encryption.trim())) return ""
@@ -73,11 +125,18 @@ object XrayVlessChecks {
         return vtr(R.string.validation_xray_xdrive_flow)
     }
 
-    /** [muxState] as XrayMultiplex.getMuxState(): 0 Keep Default, 1 On, 2 Off, 3 Custom. */
+    /** A warning for Mux Off, which Xray overrides on XDRIVE; [muxState] as XrayMultiplex.getMuxState(): 0 Keep Default, 1 On, 2 Off, 3 Custom. */
     @JvmStatic
     fun xrayXDriveMux(muxState: Int, network: String): String {
         if (normalizeXrayNetwork(network.trim()) != "xdrive" || muxState != 2) return ""
         return vtr(R.string.validation_xray_xdrive_mux)
+    }
+
+    /** A warning for TCP muxed over XHTTP; [multiplex] as XrayMuxSettings.build(). */
+    @JvmStatic
+    fun xrayXHTTPMux(multiplex: JsonObject, network: String): String {
+        if (normalizeXrayNetwork(network.trim()) != "xhttp" || multiplex.int("concurrency") <= 0) return ""
+        return vtr(R.string.validation_xray_xhttp_mux)
     }
 }
 
@@ -102,7 +161,7 @@ class XrayVless : Outbound("xrayvless") {
     /** xrayVless::ParseFromClash. */
     override fun parseFromClash(node: JsonObject): Boolean {
         val proxy = ClashProxy(node)
-        if (proxy.type != "vless") return false
+        if (proxy.type != "vless" || proxy.reportTlsWrapper("VLESS")) return false
         baseParseFromClash(proxy)
         uuid = proxy.string("uuid")
         val clashFlow = proxy.string("flow")
@@ -123,7 +182,7 @@ class XrayVless : Outbound("xrayvless") {
         super.parseFromLink(url)
         uuid = url.userName
         encryption = importEncryption(q.valueOr("encryption", "none"))
-        flow = importFlow(q.value("flow"))
+        flow = importFlow(q.valueFully("flow"))
         if (!streamSetting.parseFromLink(url)) return false
         multiplex.parseFromLink(url)
         dropUnusableFlow()
@@ -151,8 +210,13 @@ class XrayVless : Outbound("xrayvless") {
         var streamParsed = true
         val stream = source.obj("streamSettings")
         if (stream.isNotEmpty()) streamParsed = streamSetting.parseFromJson(stream)
+        // Moved, not copied: a cleared bind interface must not come back from sockopt.
+        val iface = streamSetting.sockopt.remove("interface") as? String ?: ""
+        if (iface.isNotEmpty()) dial.bind_interface = iface
         val mux = source.obj("mux")
         if (mux.isNotEmpty()) multiplex.parseFromJson(mux)
+        // Xray now reads only settings.multiplex and ignores the old top-level mux, which stays Throne's storage.
+        (settings["multiplex"] as? JsonObject)?.let { multiplex.parseFromMultiplex(it) }
         if (ParseDiag.active()) {
             flow = importFlow(flow)
             encryption = importEncryption(encryption)
@@ -161,7 +225,10 @@ class XrayVless : Outbound("xrayvless") {
         return streamParsed
     }
 
-    /** xrayVless::ExportToLink: no dial-field query items; '+' goes out as %2B so receivers don't decode it as a space. */
+    /**
+     * xrayVless::ExportToLink: bind_interface is the one dial field Xray takes, and [parseFromLink] reads it back through
+     * the base parse. '+' goes out as %2B so receivers don't decode it as a space.
+     */
     override fun exportToLink(): String {
         // Callers fall back to exportJsonLink, which keeps the storage settings a vless:// link cannot carry.
         if (normalizeXrayNetwork(streamSetting.network) == "xdrive") return ""
@@ -176,16 +243,22 @@ class XrayVless : Outbound("xrayvless") {
         if (flow.isNotEmpty()) url.addQueryItem("flow", flow)
         url.addQueryItems(streamSetting.exportToLink())
         url.addQueryItems(multiplex.exportToLink())
+        if (dial.bind_interface.isNotEmpty()) url.addQueryItem("bind_interface", dial.bind_interface)
         return url.build()
     }
 
-    /** xrayVless::ExportToJson. */
+    /** xrayVless::ExportToJson: Xray has no dial fields, so bind_interface travels as streamSettings.sockopt.interface. */
     override fun exportToJson(): JsonObject {
         val obj = JsonObject()
         if (name.isNotEmpty()) obj["tag"] = name
         obj["protocol"] = "vless"
         obj["settings"] = settingsJson()
         val streamObj = streamSetting.exportToJson()
+        if (dial.bind_interface.isNotEmpty()) {
+            val sockopt = streamObj.obj("sockopt").copy()
+            sockopt["interface"] = dial.bind_interface
+            streamObj["sockopt"] = sockopt
+        }
         if (streamObj.isNotEmpty()) obj["streamSettings"] = streamObj
         val muxObj = multiplex.exportToJson()
         if (muxObj.isNotEmpty()) obj["mux"] = muxObj
@@ -200,27 +273,26 @@ class XrayVless : Outbound("xrayvless") {
         return BuildResult(obj)
     }
 
-    /** xrayVless::BuildXray; no bind interface, so no BindXrayDownloadLeg: binding is wired by the core. */
+    /** xrayVless::BuildXray without the bind interface or BindXrayDownloadLeg: binding is wired by the core. */
     override fun buildXray(ctx: BuildContext): BuildResult {
         val obj = JsonObject()
         obj["protocol"] = "vless"
-        obj["settings"] = settingsJson()
+        val settings = settingsJson()
+        val network = normalizeXrayNetwork(streamSetting.network)
+        // Xray multiplexes XDRIVE even without settings.multiplex; Keep Default sends the preset there.
+        val xdrive = network == "xdrive"
+        // Each XDNS connection is its own mKCP session that opens a socket per resolver; Mux shares one. XHTTP pools
+        // connections with its own XMUX, and Xray servers from 24.12 until VLESS Multiplex refuse TCP muxed over it.
+        val muxObj = multiplex.buildMux(ctx, xdrive || streamSetting.isXdns() || (network != "xhttp" && ctx.xrayMuxDefaultOn))
+        if (muxObj.isNotEmpty()) {
+            // Xray refuses "skip" on XDRIVE, where no traffic may leave the mux.
+            if (xdrive && muxObj.string("xudpProxyUDP443") == "skip") muxObj.remove("xudpProxyUDP443")
+            settings["multiplex"] = muxObj
+        }
+        obj["settings"] = settings
         val stream = streamSetting.build(ctx, displayTypeAndName())
         if (!stream.ok) return BuildResult(JsonObject(), stream.error)
         if (stream.json.isNotEmpty()) obj["streamSettings"] = stream.json
-        // Xray refuses XDRIVE without Mux, so Keep Default turns it on there.
-        val muxRequired = normalizeXrayNetwork(streamSetting.network) == "xdrive"
-        // Each XDNS connection is its own mKCP session that opens a socket per resolver; Mux shares one.
-        val muxObj = multiplex.buildMux(ctx, muxRequired || streamSetting.isXdns() || ctx.xrayMuxDefaultOn)
-        if (muxObj.isNotEmpty()) {
-            // It also refuses any traffic leaving the mux there, which a preset may ask for.
-            if (muxRequired) {
-                if (muxObj.int("concurrency") < 0) muxObj.remove("concurrency")
-                if (muxObj.int("xudpConcurrency") < 0) muxObj.remove("xudpConcurrency")
-                if (muxObj.string("xudpProxyUDP443") == "skip") muxObj.remove("xudpProxyUDP443")
-            }
-            obj["mux"] = muxObj
-        }
         return BuildResult(obj)
     }
 
@@ -238,12 +310,18 @@ class XrayVless : Outbound("xrayvless") {
     /** xrayVless.h. */
     override fun displayType(): String = "VLESS (Xray)"
 
-    /** xrayVless::GetSecurity: VLESS Encryption wraps the whole XHTTP connection, so the download leg cannot weaken it. */
+    /** xrayVless::GetSecurity. */
     override fun security(): SecurityInfo {
-        val info = super.security()
+        var info = super.security()
+        val tls = streamSetting.tls
+        if (streamSetting.security == "tls" && !xrayTlsPinsPeer(tls.pinnedPeerCertSha256, tls.verifyPeerCertByName)) {
+            // Without a pin or names only the CA check stands, which allowInsecure and the global skip_cert turn off.
+            info = if (tls.allowInsecure) info.copy(label = "Insecure TLS", level = SecurityLevel.Weak) else info.copy(caVerified = true)
+        }
+        // VLESS Encryption wraps the whole XHTTP connection and authenticates the server, so neither TLS nor the download leg can weaken it.
         if (isVlessEncrypted(encryption)) {
-            if (info.level == SecurityLevel.None) return info.copy(label = "Encrypted", level = SecurityLevel.Secure)
-            return info
+            if (info.level == SecurityLevel.None || info.level == SecurityLevel.Weak) info = info.copy(label = "Encrypted", level = SecurityLevel.Secure)
+            return info.copy(caVerified = false)
         }
         if (normalizeXrayNetwork(streamSetting.network) != "xhttp") return info
         val stream = jsonObjectOf("network" to "xhttp", "xhttpSettings" to streamSetting.xhttp.exportToJson())
@@ -275,7 +353,7 @@ class XrayVless : Outbound("xrayvless") {
         issues.addIssue(Severity.Error, "encryption", XrayVlessChecks.xrayVlessEncryption(encryption))
         issues.addIssue(Severity.Error, "flow", flowProblem(), flow)
         issues.addIssue(Severity.Error, "encryption", XrayVlessChecks.xrayXDriveEncryption(encryption, streamSetting.network))
-        issues.addIssue(Severity.Error, "mux", XrayVlessChecks.xrayXDriveMux(multiplex.getMuxState(), streamSetting.network))
+        issues.addIssue(Severity.Warning, "mux", XrayVlessChecks.xrayXDriveMux(multiplex.getMuxState(), streamSetting.network))
         multiplex.validate(issues)
     }
 
@@ -300,14 +378,14 @@ class XrayVless : Outbound("xrayvless") {
         fun isVlessEncrypted(encryption: String): Boolean = encryption.isNotEmpty() && encryption != "none"
 
         /** xrayVlessImportFlow: Xray compares flow names exactly. */
-        private fun importFlow(raw: String): String = raw.trim().lowercase()
+        private fun importFlow(raw: String): String = QtStrings.trimmed(raw).lowercase()
 
         /**
          * xrayVlessImportEncryption: empty (share links leave it out for none, which Xray refuses) or "none" in any
          * case becomes "none"; key strings are kept as written.
          */
         private fun importEncryption(raw: String): String {
-            val value = raw.trim()
+            val value = QtStrings.trimmed(raw)
             return if (value.isEmpty() || value.equals("none", ignoreCase = true)) "none" else value
         }
 
@@ -336,6 +414,7 @@ class XrayVless : Outbound("xrayvless") {
             if (user.contains("id")) simple["id"] = user["id"]
             simple["encryption"] = if (user.contains("encryption")) user["encryption"] else "none"
             if (user.contains("flow")) simple["flow"] = user["flow"]
+            if (settings.contains("multiplex")) simple["multiplex"] = settings["multiplex"]
             val normalized = obj.copy()
             normalized["settings"] = simple
             return normalized

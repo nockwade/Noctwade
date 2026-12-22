@@ -1,7 +1,6 @@
 package io.nekohasekai.sagernet.database
 
 import android.os.Parcelable
-import androidx.annotation.ColorInt
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -47,7 +46,7 @@ data class ProxyEntity(
     @ColumnInfo(name = "name") var name: String? = null,
     @ColumnInfo(name = "gid", defaultValue = "0") var groupId: Long = 0L,
     @ColumnInfo(name = "user_order", defaultValue = "0") var userOrder: Long = 0L,
-    /** 0 untested, > 0 ms, -1 failed, [LATENCY_CONNECT_ONLY]; write it through [recordLatency]. */
+    /** 0 untested, > 0 ms, -1 failed, [LATENCY_CONNECT_ONLY], [LATENCY_INCONCLUSIVE]; set it via [recordLatency]. */
     @ColumnInfo(name = "latency", defaultValue = "0") var latency: Int = 0,
     /** Epoch seconds of the latency measurement, 0 = never. */
     @ColumnInfo(name = "latency_at", defaultValue = "0") var latencyAt: Long = 0L,
@@ -64,6 +63,10 @@ data class ProxyEntity(
     @ColumnInfo(name = "traffic_up", defaultValue = "0") var tx: Long = 0L,
     /** The last test's error text; Android-only, never exported. */
     @ColumnInfo(name = "test_error") var testError: String? = null,
+    /** The desktop's `service_checks`: the results of the per-service reachability checks. */
+    @ColumnInfo(name = "service_checks", defaultValue = "") var serviceChecks: String = "",
+    /** The desktop's `endpoint_json`: where the server address comes from (EndpointSource), `{}` = its own. */
+    @ColumnInfo(name = "endpoint_json", defaultValue = "{}") var endpointJson: String = "{}",
 ) : Parcelable {
 
     @IgnoredOnParcel
@@ -128,8 +131,8 @@ data class ProxyEntity(
 
     fun isXray(): Boolean = outbound.isXray()
 
-    /** isVpnProfile (TestRunner.cpp:41-43): an OpenVPN or OpenConnect endpoint, whose tunnel can be up while a probe fails. */
-    fun isVpnProfile(): Boolean = type == "openvpn" || type == "openconnect"
+    /** isVpnProfile (TestRunner.cpp): an OpenVPN, OpenConnect or IKEv2 endpoint, whose tunnel can be up while a probe fails. */
+    fun isVpnProfile(): Boolean = OutboundFactory.isVpnEndpoint(type)
 
     /** The desktop's duplicate key (Profile.cpp:87-90): the JSON link without the tag. */
     fun dedupKey(): String = exportJsonLink(strip = true)
@@ -138,7 +141,7 @@ data class ProxyEntity(
 
     // ------------------------------------------------------------------------------------------------ test results
 
-    /** Profile.h:64; untested profiles are neither working nor unavailable. */
+    /** Profile.h:64; untested and no-network profiles are neither working nor unavailable. */
     fun isWorking(): Boolean = ProxyEntity.isWorking(latency)
 
     fun isUnavailable(): Boolean = ProxyEntity.isUnavailable(latency)
@@ -150,12 +153,13 @@ data class ProxyEntity(
     }
 
     fun hasTestResults(): Boolean = latency != 0 || testCountry != null || ipOut != null || dlSpeed != null ||
-        ulSpeed != null || testError != null
+        ulSpeed != null || testError != null || serviceChecks.isNotEmpty()
 
     /** Profile::ClearTestResults, plus the Android-only error text. */
     fun clearTestResults() {
         testCountry = null
         ipOut = null
+        serviceChecks = ""
         latency = 0
         latencyAt = 0L
         dlSpeed = null
@@ -164,19 +168,19 @@ data class ProxyEntity(
     }
 
     /**
-     * TestRunner::applyUrlResult (TestRunner.cpp:127-142): a result is [latencyMs]; an aborted test leaves the
-     * profile untested; a failed VPN profile whose tunnel is up ([connectOnly]) is [LATENCY_CONNECT_ONLY], a working
-     * result that keeps no error (the desktop logs none for it); else -1.
+     * TestRunner::applyUrlResult: a result is [latencyMs]; a failed VPN profile whose tunnel is up ([connectOnly]) is
+     * [LATENCY_CONNECT_ONLY], a working result that keeps no error (the desktop logs none for it); a failure while the
+     * local network was down ([inconclusive]) is [LATENCY_INCONCLUSIVE], which keeps no error either; else -1. An
+     * aborted test changes nothing and returns false, so nothing is saved.
      */
-    fun applyUrlResult(latencyMs: Int, error: String, connectOnly: Boolean = false) {
+    fun applyUrlResult(
+        latencyMs: Int, error: String, connectOnly: Boolean = false, inconclusive: Boolean = false,
+    ): Boolean {
         when {
+            isTestAborted(error) -> return false
+
             error.isEmpty() -> {
                 recordLatency(latencyMs)
-                testError = null
-            }
-
-            isTestAborted(error) -> {
-                recordLatency(0)
                 testError = null
             }
 
@@ -185,15 +189,25 @@ data class ProxyEntity(
                 testError = null
             }
 
+            inconclusive -> {
+                recordLatency(LATENCY_INCONCLUSIVE)
+                testError = null
+            }
+
             else -> {
                 recordLatency(-1)
                 testError = error
             }
         }
+        return true
     }
 
-    /** TestRunner::applyIpResult (TestRunner.cpp:144-157): an error clears the egress IP and country. */
-    fun applyIpResult(ip: String, country: String, error: String) {
+    /**
+     * TestRunner::applyIpResult: an error clears the egress IP and country; an aborted test changes nothing and
+     * returns false.
+     */
+    fun applyIpResult(ip: String, country: String, error: String): Boolean {
+        if (isTestAborted(error)) return false
         if (error.isEmpty()) {
             ipOut = ip
             testCountry = country
@@ -201,39 +215,27 @@ data class ProxyEntity(
         } else {
             ipOut = null
             testCountry = null
-            testError = if (isTestAborted(error)) null else error
+            testError = error
         }
+        return true
     }
 
     /**
-     * The speed-test result of TestRunner.cpp:614-648: the core's rate strings, the ping only for a profile without
-     * a latency, [country] (ISO code) when known; an error is "N/A", latency -1 and no country.
+     * The speed-test result of TestRunner::runSpeedProbe: the core's rate strings, "N/A" for an error; latency and
+     * country are the URL and IP tests'. An aborted or never-measured result changes nothing and returns false.
      */
-    fun applySpeedResult(dl: String, ul: String, latencyMs: Int, country: String, error: String) {
+    fun applySpeedResult(dl: String, ul: String, error: String): Boolean {
+        if (!isSpeedMeasured(dl, ul, error)) return false
         if (error.isEmpty()) {
             dlSpeed = dl
             ulSpeed = ul
-            if (latency <= 0 && latencyMs > 0) recordLatency(latencyMs)
-            if (country.isNotEmpty()) testCountry = country
             testError = null
         } else {
             dlSpeed = SPEED_NA
             ulSpeed = SPEED_NA
-            recordLatency(-1)
-            testCountry = null
             testError = error
         }
-    }
-
-    /** Profile::DisplayLatencyColor; 0 = no colour (untested). */
-    @ColorInt
-    fun latencyColor(): Int = when {
-        latency == LATENCY_CONNECT_ONLY -> COLOR_CONNECT_ONLY
-        latency < 0 -> COLOR_FAILED
-        latency == 0 -> 0
-        latency <= 100 -> COLOR_FAST
-        latency <= 300 -> COLOR_MEDIUM
-        else -> COLOR_SLOW
+        return true
     }
 
     companion object {
@@ -242,27 +244,40 @@ data class ProxyEntity(
         /** kLatencyConnectOnly (Profile.h:37): the egress probe failed but the VPN tunnel is up. */
         const val LATENCY_CONNECT_ONLY = -2
 
+        /** kLatencyInconclusive (Profile.h:41): failed while the local network was down, so it says nothing. */
+        const val LATENCY_INCONCLUSIVE = -3
+
         /** The rate text of a failed speed test. */
         const val SPEED_NA = "N/A"
-
-        @ColorInt private const val COLOR_CONNECT_ONLY = 0xFF00ACC1.toInt()
-        @ColorInt private const val COLOR_FAILED = 0xFF9E9E9E.toInt()
-        @ColorInt private const val COLOR_FAST = 0xFF43A047.toInt()
-        @ColorInt private const val COLOR_MEDIUM = 0xFFF9A825.toInt()
-        @ColorInt private const val COLOR_SLOW = 0xFFE53935.toInt()
 
         /** Profile::IsWorking for a latency code: a measured latency or a connect-only tunnel. */
         @JvmStatic
         fun isWorking(latency: Int): Boolean = latency > 0 || latency == LATENCY_CONNECT_ONLY
 
-        /** Profile::IsUnavailable for a latency code: a failed test; connect-only counts as working. */
+        /**
+         * Profile::IsUnavailable for a latency code: a failed test; connect-only counts as working, a no-network result
+         * as neither.
+         */
         @JvmStatic
-        fun isUnavailable(latency: Int): Boolean = latency < 0 && latency != LATENCY_CONNECT_ONLY
+        fun isUnavailable(latency: Int): Boolean =
+            latency < 0 && latency != LATENCY_CONNECT_ONLY && latency != LATENCY_INCONCLUSIVE
+
+        /** Profile::HasLatencyResult: untested and no-network results count as never measured. */
+        @JvmStatic
+        fun hasLatencyResult(latency: Int): Boolean = latency != 0 && latency != LATENCY_INCONCLUSIVE
 
         /** TestRunner.cpp:37-39. */
         @JvmStatic
         fun isTestAborted(error: String): Boolean =
             error.contains("test aborted") || error.contains("context canceled")
+
+        /**
+         * Whether a speed result has anything to store: a stop during the server lookup comes back with neither an
+         * error nor a speed.
+         */
+        @JvmStatic
+        fun isSpeedMeasured(dl: String, ul: String, error: String): Boolean =
+            !isTestAborted(error) && (error.isNotEmpty() || dl.isNotEmpty() || ul.isNotEmpty())
 
         /** CountryCodeToFlag: each letter shifted to its regional indicator symbol. */
         @JvmStatic
@@ -339,13 +354,14 @@ data class ProxyEntity(
         fun closeGap(groupId: Long, order: Long)
 
         /**
-         * The group's members without their data: `type` and `outbound_json` are empty, `name`, `test_country` and
-         * `test_error` null, so only the keys that read plain columns (test results, traffic) can be taken from them.
+         * The group's members without their data: `type`, `outbound_json` and `service_checks` are empty,
+         * `endpoint_json` is `{}`, `name`, `test_country` and `test_error` null, so only the keys that read plain columns
+         * (test results, traffic) can be taken from them.
          */
         @Query(
             "SELECT `id`, '' AS `type`, NULL AS `name`, `gid`, `user_order`, `latency`, `latency_at`, `dl_speed`, " +
                 "`ul_speed`, NULL AS `test_country`, `ip_out`, '' AS `outbound_json`, `traffic_dl`, `traffic_up`, " +
-                "NULL AS `test_error` FROM `profiles` WHERE `gid` = :groupId"
+                "NULL AS `test_error`, '' AS `service_checks`, '{}' AS `endpoint_json` FROM `profiles` WHERE `gid` = :groupId"
         )
         fun getWithoutDataByGroup(groupId: Long): List<ProxyEntity>
 
@@ -353,7 +369,8 @@ data class ProxyEntity(
         @Query(
             "SELECT `id`, '' AS `type`, NULL AS `name`, `gid`, `user_order`, `latency`, `latency_at`, `dl_speed`, " +
                 "`ul_speed`, NULL AS `test_country`, `ip_out`, '' AS `outbound_json`, `traffic_dl`, `traffic_up`, " +
-                "NULL AS `test_error` FROM `profiles` WHERE `id` IN (:proxyIds)"
+                "NULL AS `test_error`, '' AS `service_checks`, '{}' AS `endpoint_json` FROM `profiles` " +
+                "WHERE `id` IN (:proxyIds)"
         )
         fun getWithoutData(proxyIds: List<Long>): List<ProxyEntity>
 
@@ -396,6 +413,9 @@ data class ProxyEntity(
         @Query("UPDATE `profiles` SET `type` = :type, `name` = :name, `outbound_json` = :outboundJson WHERE `id` = :proxyId")
         fun updateOutbound(proxyId: Long, type: String, name: String?, outboundJson: String): Int
 
+        @Query("UPDATE `profiles` SET `endpoint_json` = :endpointJson WHERE `id` = :proxyId")
+        fun updateEndpointJson(proxyId: Long, endpointJson: String): Int
+
         @Query("UPDATE `profiles` SET `traffic_dl` = :rx, `traffic_up` = :tx WHERE `id` = :proxyId")
         fun updateTraffic(proxyId: Long, rx: Long, tx: Long): Int
 
@@ -428,15 +448,21 @@ data class ProxyEntity(
         )
         fun updateLatency(proxyId: Long, latency: Int, latencyAt: Long, testError: String?): Int
 
+        /** TestRunner::applyServiceResult: the `service_checks` document alone. */
+        @Query("UPDATE `profiles` SET `service_checks` = :document WHERE `id` = :proxyId")
+        fun updateServiceChecks(proxyId: Long, document: String): Int
+
         @Query(
             "UPDATE `profiles` SET `latency` = 0, `latency_at` = 0, `dl_speed` = NULL, `ul_speed` = NULL, " +
-                "`test_country` = NULL, `ip_out` = NULL, `test_error` = NULL WHERE `id` IN (:profileIds)"
+                "`test_country` = NULL, `ip_out` = NULL, `test_error` = NULL, `service_checks` = '' " +
+                "WHERE `id` IN (:profileIds)"
         )
         fun clearTestResults(profileIds: List<Long>): Int
 
         @Query(
             "UPDATE `profiles` SET `latency` = 0, `latency_at` = 0, `dl_speed` = NULL, `ul_speed` = NULL, " +
-                "`test_country` = NULL, `ip_out` = NULL, `test_error` = NULL WHERE `gid` = :groupId"
+                "`test_country` = NULL, `ip_out` = NULL, `test_error` = NULL, `service_checks` = '' " +
+                "WHERE `gid` = :groupId"
         )
         fun clearGroupTestResults(groupId: Long): Int
 
@@ -448,6 +474,36 @@ data class ProxyEntity(
 
         @Query("DELETE FROM `profiles`")
         fun reset()
+
+        /**
+         * ClearTestResults(Latency) over a group. The error text belongs to the last test, which failed: it goes with a
+         * failed latency unless a failed speed test may own it.
+         */
+        @Query(
+            "UPDATE `profiles` SET `latency` = 0, `latency_at` = 0, `test_error` = CASE WHEN `latency` < 0 AND " +
+                "`latency` NOT IN (-2, -3) AND COALESCE(`dl_speed`, '') != 'N/A' THEN NULL ELSE `test_error` END " +
+                "WHERE `gid` = :groupId"
+        )
+        fun clearGroupLatency(groupId: Long): Int
+
+        /** ClearTestResults(Ip) over a group; the error text stays while a failed latency or speed test may own it. */
+        @Query(
+            "UPDATE `profiles` SET `ip_out` = NULL, `test_country` = NULL, `test_error` = CASE WHEN (`latency` < 0 AND " +
+                "`latency` NOT IN (-2, -3)) OR `dl_speed` = 'N/A' THEN `test_error` END WHERE `gid` = :groupId"
+        )
+        fun clearGroupExitIp(groupId: Long): Int
+
+        /** ClearTestResults(Speed) over a group; the error text goes with a failed speed test unless a failed latency may own it. */
+        @Query(
+            "UPDATE `profiles` SET `dl_speed` = NULL, `ul_speed` = NULL, `test_error` = CASE WHEN `dl_speed` = 'N/A' AND " +
+                "NOT (`latency` < 0 AND `latency` NOT IN (-2, -3)) THEN NULL ELSE `test_error` END " +
+                "WHERE `gid` = :groupId"
+        )
+        fun clearGroupSpeed(groupId: Long): Int
+
+        /** ClearTestResults(Service) over a group. */
+        @Query("UPDATE `profiles` SET `service_checks` = '' WHERE `gid` = :groupId")
+        fun clearGroupServiceChecks(groupId: Long): Int
     }
 }
 

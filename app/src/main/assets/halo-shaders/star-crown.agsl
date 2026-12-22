@@ -27,7 +27,7 @@ half4 main(float2 fragCoord) {
     float glow = exp(-abs(d - 0.82) * 12.0) * 0.22;
     float k = sparks + line + glow;
     float3 col = mix(iColor.rgb, iColor2.rgb, 0.5 + 0.5 * sin(ang * 3.0 - iTime));
-    col = mix(col, float3(1.0), clamp(sparks * 0.5, 0.0, 0.7));
+    col = min(col * (1.0 + clamp(sparks * 0.5, 0.0, 0.7)), float3(1.0));
     float alpha = clamp(k, 0.0, 1.0) * (0.8 + 0.2 * iConnected);
     alpha *= smoothstep(0.58, 0.68, d) * (1.0 - smoothstep(0.96, 1.0, d));
     return half4(half3(col * alpha), half(alpha));

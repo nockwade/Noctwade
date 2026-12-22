@@ -46,14 +46,60 @@ object AutoSelectorProfiles {
 
     /** The ids among [ids] that still exist. */
     fun existing(ids: Collection<Long>): Set<Long> =
-        if (ids.isEmpty()) emptySet() else ProfileManager.getProfiles(ids.distinct()).mapTo(HashSet()) { it.id }
+        ids.distinct().chunked(ProfileManager.CHUNK).flatMapTo(HashSet()) { SagerDatabase.proxyDao.existingIds(it) }
+
+    /** RunningSelectorOf (AutoSelectorPlan.cpp): the auto-selector a started [profile] runs, itself or a chain's selector hop. */
+    fun runningSelectorOf(profile: ProxyEntity?): ProxyEntity? {
+        if (profile == null) return null
+        if (profile.type == TYPE) return profile
+        if (!profile.isChain()) return null
+        val hops = profile.requireChain().list
+        if (hops.isEmpty()) return null
+        val rows = ProfileManager.getProfiles(hops).associateBy { it.id }
+        return hops.firstNotNullOfOrNull { id -> rows[id]?.takeIf { it.type == TYPE } }
+    }
 
     /**
-     * AutoSelectorMonitor::PersistHealth (AutoSelectorMonitor.cpp:104-135): a probed member's average becomes its
-     * profile's latency, a dead one's -1 with the core's last error as the test error; softer states are inconclusive
-     * and keep their result. Only changed latencies are written, and only the latency result: traffic and the other
-     * test columns stay; kept sorts that read test results move the changed ones. [profileIds] maps the members'
-     * tags to profiles.
+     * SelectorBehindHops (AutoSelectorPlan.cpp): the started [profile]'s selector [selector] has chain hops above it, or
+     * a group front proxy that members from other groups dial through, so a direct test says nothing about them.
+     */
+    fun selectorBehindHops(profile: ProxyEntity, selector: ProxyEntity): Boolean {
+        if (profile.isChain() && profile.requireChain().list.indexOf(selector.id) > 0) return true
+        if ((SagerDatabase.groupDao.getById(profile.groupId)?.frontProxyId ?: -1L) <= 0) return false
+        return (selector.outbound as? AutoSelector)?.drawsOnlyFrom(profile.groupId) != true
+    }
+
+    /**
+     * The selector a start of [profile] ranks first (AutoSelectorController::rankBeforeStart): its running selector,
+     * unless that sits behind fixed hops and the core ranks the members itself; null when there is none.
+     */
+    fun rankedSelectorOf(profile: ProxyEntity?): Long? {
+        val selector = runningSelectorOf(profile) ?: return null
+        return if (profile != null && selectorBehindHops(profile, selector)) null else selector.id
+    }
+
+    /**
+     * onPoolExhausted behind fixed hops (AutoSelectorController.cpp) with DemoteAutoSelectorMembers: when the pool
+     * holds more than one build, the members of the last build move behind the rest, so the next build tries the
+     * others first. False when there is nothing else to try. Callers hold [writes].
+     */
+    fun demoteLastBuilt(id: Long): Boolean {
+        val selector = load(id) ?: return false
+        val plan = AutoSelectorPlanner(SettingsMapper.selectorStore()).plan(id, selector)
+        if (!plan.ok || plan.pool.size <= plan.build.size) return false
+        val demoted = selector.lastBuilt.toHashSet()
+        val (tail, pool) = plan.pool.partition { it in demoted }
+        selector.pool = (pool + tail).toMutableList()
+        save(id, selector)
+        return true
+    }
+
+    /**
+     * AutoSelectorMonitor::PersistHealth (AutoSelectorMonitor.cpp:142-178): a probed member's average becomes its
+     * profile's latency, the member in use (TCP or UDP) its best time, a dead one's -1 with the core's last error as the
+     * test error; softer states are inconclusive and keep their result. Only changed latencies are written, and only
+     * the latency result: traffic and the other test columns stay; kept sorts that read test results move the changed
+     * ones. [profileIds] maps the members' tags to profiles.
      */
     fun saveHealth(profileIds: Map<String, Long>, members: List<AutoSelectorStatus.Member>) {
         val at = System.currentTimeMillis() / 1000
@@ -64,6 +110,10 @@ object AutoSelectorProfiles {
                 val id = profileIds[member.tag] ?: continue
                 if (member.probes == 0) continue
                 val written = when {
+                    // The core ranks the member carrying traffic by its best time, since that traffic inflates its average.
+                    member.isUsable && (member.selected || member.selectedUdp) && member.minMs > 0 ->
+                        dao.updateLatency(id, member.minMs, at, null)
+
                     member.isUsable && member.averageMs > 0 -> dao.updateLatency(id, member.averageMs, at, null)
                     member.isDead -> dao.updateLatency(id, -1, at, member.lastError.ifEmpty { null })
                     else -> 0
@@ -79,6 +129,23 @@ object AutoSelectorProfiles {
         val selector = load(id) ?: return false
         val plan = AutoSelectorPlanner(SettingsMapper.selectorStore()).plan(id, selector)
         return plan.ok && plan.needsRanking
+    }
+
+    /**
+     * rankBeforeStart (AutoSelectorController.cpp:60-90): [needsRanking], and when the plan succeeds without wanting
+     * measurements, the results stored since the last sweep (manual tests, persisted health) rerank the pool this
+     * build takes.
+     */
+    suspend fun needsRankingOrRerank(id: Long): Boolean = writes.withLock {
+        val selector = load(id) ?: return@withLock false
+        // PlanAndRerankAutoSelector: one planner, so the tracked groups are read and parsed once.
+        val planner = AutoSelectorPlanner(SettingsMapper.selectorStore())
+        val plan = planner.plan(id, selector)
+        if (!plan.ok) return@withLock false
+        if (plan.needsRanking) return@withLock true
+        planner.rerank(id, selector)
+        save(id, selector)
+        false
     }
 
     /**

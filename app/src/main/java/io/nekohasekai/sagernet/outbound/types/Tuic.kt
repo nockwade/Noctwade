@@ -5,6 +5,7 @@ import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.import.ClashProxy
 import io.nekohasekai.sagernet.outbound.BuildResult
 import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.SecurityInfo
 import io.nekohasekai.sagernet.outbound.common.QuicFields
 import io.nekohasekai.sagernet.outbound.common.Tls
@@ -18,16 +19,17 @@ import io.nekohasekai.sagernet.validation.Severity
 import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.acceptOptional
 import io.nekohasekai.sagernet.validation.addIssue
+import io.nekohasekai.sagernet.validation.legacyComboValue
 import io.nekohasekai.sagernet.validation.vtr
 
 /** tuic.h */
 val ccAlgorithms = listOf("cubic", "new_reno", "bbr")
 
 /** Older builds saved translated combo text ("BBR", "New Reno", "нативный"); the core matches exact identifiers. */
-private fun canonicalTuicCongestion(value: String): String = value.trim().lowercase().replace(' ', '_')
+private fun canonicalTuicCongestion(value: String): String = legacyComboValue(value, ccAlgorithms)
 
 private fun canonicalTuicRelayMode(value: String): String {
-    val mode = value.trim().lowercase()
+    val mode = legacyComboValue(value, listOf("native", "quic"))
     return if (mode == "native" || mode == "quic") mode else ""
 }
 
@@ -43,14 +45,14 @@ private fun tuicImportCongestion(raw: String): String {
 /** The core treats an unknown mode as native, so it is dropped with a note. */
 private fun tuicImportRelayMode(raw: String): String {
     val mode = canonicalTuicRelayMode(raw)
-    if (mode.isEmpty() && raw.isNotBlank() && ParseDiag.active()) {
-        acceptOptional("udp_relay_mode", Validation.oneOf(raw.trim(), listOf("native", "quic")), raw)
+    if (mode.isEmpty() && QtStrings.trimmed(raw).isNotEmpty() && ParseDiag.active()) {
+        acceptOptional("udp_relay_mode", Validation.oneOf(QtStrings.trimmed(raw), listOf("native", "quic")), raw)
     }
     return mode
 }
 
 private fun tuicImportHeartbeat(raw: String): String {
-    val value = raw.trim()
+    val value = QtStrings.trimmed(raw)
     return if (tuicKeep("heartbeat", value, Validation.Rules.duration())) value else ""
 }
 
@@ -97,11 +99,11 @@ class Tuic : Outbound("tuic") {
         val (linkUuid, linkPassword) = url.userInfoPair()
         uuid = linkUuid
         password = linkPassword
-        if (q.has("congestion_control")) congestion_control = tuicImportCongestion(q.value("congestion_control"))
-        if (q.has("udp_relay_mode")) udp_relay_mode = tuicImportRelayMode(q.value("udp_relay_mode"))
-        if (q.has("udp_over_stream")) udp_over_stream = q.value("udp_over_stream") == "true"
-        if (q.has("zero_rtt_handshake")) zero_rtt_handshake = q.value("zero_rtt_handshake") == "true"
-        if (q.has("heartbeat")) heartbeat = tuicImportHeartbeat(q.value("heartbeat"))
+        if (q.has("congestion_control")) congestion_control = tuicImportCongestion(q.valueFully("congestion_control"))
+        if (q.has("udp_relay_mode")) udp_relay_mode = tuicImportRelayMode(q.valueFully("udp_relay_mode"))
+        if (q.has("udp_over_stream")) udp_over_stream = q.valueFully("udp_over_stream") == "true"
+        if (q.has("zero_rtt_handshake")) zero_rtt_handshake = q.valueFully("zero_rtt_handshake") == "true"
+        if (q.has("heartbeat")) heartbeat = tuicImportHeartbeat(q.valueFully("heartbeat"))
         tls.parseFromLink(url)
         tls.enabled = true
         quic.parseFromLink(url)
@@ -124,6 +126,7 @@ class Tuic : Outbound("tuic") {
         if (congestion.isNotEmpty()) congestion_control = tuicImportCongestion(congestion)
         val relayMode = proxy.string("udp-relay-mode")
         if (relayMode.isNotEmpty()) udp_relay_mode = tuicImportRelayMode(relayMode)
+        udp_over_stream = proxy.bool("udp-over-stream")
         zero_rtt_handshake = proxy.bool("reduce-rtt")
         val heartbeatInterval = proxy.int("heartbeat-interval")
         if (heartbeatInterval > 0) heartbeat = "${heartbeatInterval}ms"
@@ -131,6 +134,18 @@ class Tuic : Outbound("tuic") {
         if (ip.isNotEmpty()) server = ip
         tls.parseFromClash(proxy)
         tls.enabled = true
+        tls.disable_sni = proxy.bool("disable-sni")
+        // mihomo offers h3 when alpn is unset, which TUIC servers expect.
+        if (tls.alpn.isEmpty()) tls.alpn = mutableListOf("h3")
+        // mihomo runs recv-window-conn as the stream window and recv-window as the connection one.
+        val streamWindow = proxy.int("recv-window-conn")
+        val connectionWindow = proxy.int("recv-window")
+        if (streamWindow > 0) quic.stream_receive_window = streamWindow.toString()
+        if (connectionWindow > 0) quic.connection_receive_window = connectionWindow.toString()
+        if (proxy.bool("disable_mtu_discovery")) {
+            quic.disable_path_mtu_discovery = true
+            quic.disable_path_mtu_discovery_unspecified = false
+        }
         return true
     }
 

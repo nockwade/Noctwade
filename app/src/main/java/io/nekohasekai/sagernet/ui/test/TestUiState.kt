@@ -1,13 +1,13 @@
 package io.nekohasekai.sagernet.ui.test
 
-import io.nekohasekai.sagernet.bg.test.TestSpec
 import kotlin.math.min
 
 enum class RowPhase { QUEUED, TESTING, DONE }
 
 /**
  * Live state of one profile in the running (or last) session; result fields follow the desktop encodings.
- * [ok]/[failed] are the session's verdict for its kind; a DONE row with neither was aborted or never reported.
+ * [ok]/[failed] are the session's verdict for its kind; a DONE row with neither was aborted, never reported, or failed
+ * while the local network was down.
  */
 data class RowState(
     val phase: RowPhase,
@@ -26,7 +26,7 @@ data class RowState(
 /** Why a session ended without (all of) its results. */
 enum class TestFailure { NONE, EMPTY, BUSY, UNREACHABLE, CORE_DIED }
 
-/** A working result ranked by the session's metric: latency (URL, country mode) or throughput (speed). */
+/** A working result ranked by the session's metric: latency (URL) or throughput (speed). */
 data class RankedResult(
     val profileId: Long,
     val name: String = "",
@@ -143,6 +143,8 @@ data class TestUiState(
     val testingProgress: TestingProgress? = null,
     /** Failed profiles removed from the panel's "Remove unavailable". */
     val removed: Set<Long> = emptySet(),
+    /** A compound test: [kind] is the step that runs, or `TestSpec.KIND_COMPOUND` before the first one. */
+    val compound: Boolean = false,
 ) {
     val active: Boolean get() = kind >= 0
 
@@ -151,9 +153,6 @@ data class TestUiState(
     val pending: Int get() = (total - done).coerceAtLeast(0)
 
     val aborted: Int get() = (done - ok - failed).coerceAtLeast(0)
-
-    /** Speed sessions ranked by latency (country lookups only). */
-    val countryMode: Boolean get() = kind == TestSpec.KIND_SPEED && speedMode == SPEED_MODE_COUNTRY
 
     /** Ids of the failed profiles still present. */
     fun failedIds(): List<Long> = rows.entries.filter { it.value.failed && it.key !in removed }.map { it.key }
@@ -164,6 +163,5 @@ data class TestUiState(
         const val SPEED_MODE_DOWNLOAD = 1
         const val SPEED_MODE_UPLOAD = 2
         const val SPEED_MODE_SIMPLE_DOWNLOAD = 3
-        const val SPEED_MODE_COUNTRY = 4
     }
 }

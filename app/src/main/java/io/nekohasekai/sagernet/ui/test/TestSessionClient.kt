@@ -79,19 +79,19 @@ object TestSessionClient {
         return true
     }
 
-    /** Tests every member of group [groupId] in list order. */
-    fun startGroup(kind: Int, groupId: Long): Boolean {
+    /** Tests every member of group [groupId] in list order; a compound test runs [plan]. */
+    fun startGroup(kind: Int, groupId: Long, plan: CompoundPlan? = null): Boolean {
         val m = begin(kind, "", groupId, false) ?: return false
         prepare(m) {
             val group = GroupRepo.get(groupId)
             val ids = if (group == null) emptyList() else ProfileManager.memberIds(groupId)
-            TestSpec(kind, ids.toLongArray(), scopeLabel = group?.displayName().orEmpty())
+            planned(TestSpec(kind, ids.toLongArray(), scopeLabel = group?.displayName().orEmpty()), plan)
         }
         return true
     }
 
     /** Tests [profileIds] (a selection or one profile); pass their [groupId] to offer "Sort" afterwards. */
-    fun startProfiles(kind: Int, profileIds: List<Long>, groupId: Long = 0L): Boolean {
+    fun startProfiles(kind: Int, profileIds: List<Long>, groupId: Long = 0L, plan: CompoundPlan? = null): Boolean {
         val m = begin(kind, "", groupId, false) ?: return false
         prepare(m) {
             val ids = profileIds.distinct()
@@ -100,10 +100,12 @@ object TestSessionClient {
             } else {
                 app.getString(R.string.test_panel_scope_selected, ids.size)
             }
-            TestSpec(kind, ids.toLongArray(), scopeLabel = label)
+            planned(TestSpec(kind, ids.toLongArray(), scopeLabel = label), plan)
         }
         return true
     }
+
+    private fun planned(spec: TestSpec, plan: CompoundPlan?): TestSpec = plan?.applyTo(spec) ?: spec
 
     /** Tests the running connection (URL or speed). */
     fun startCurrent(kind: Int): Boolean {
@@ -298,7 +300,7 @@ object TestSessionClient {
             publishLocked()
         }
         release(m)
-        if (m.kind != TestSpec.KIND_IP && !m.testCurrent) prune(m)
+        if ((m.kind == TestSpec.KIND_URL || m.kind == TestSpec.KIND_SPEED) && !m.testCurrent) prune(m)
     }
 
     // :bg may delete the failed profiles itself (auto_clear_unavailable); keep the remove action's count honest.
@@ -406,8 +408,19 @@ object TestSessionClient {
             profileId: Long, dl: String?, ul: String?, latency: Int, country: String?, error: String?,
         ) = event(m) { onSpeedResult(profileId, dl.orEmpty(), ul.orEmpty(), latency, country.orEmpty(), error.orEmpty()) }
 
+        override fun onServiceResult(profileId: Long, error: String?) =
+            event(m) { onServiceResult(profileId, error.orEmpty()) }
+
         override fun onDone(session: Int, cancelled: Boolean) {
             synchronized(lock) { finishLocked(m, cancelled, TestFailure.NONE) }
+        }
+
+        override fun onStep(session: Int, kind: Int, profileIds: LongArray?) {
+            synchronized(lock) {
+                if (!m.running) return
+                m.beginStep(kind, profileIds ?: LongArray(0))
+                if (model === m) publishLocked()
+            }
         }
     }
 }

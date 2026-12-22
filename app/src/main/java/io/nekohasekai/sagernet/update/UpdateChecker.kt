@@ -99,12 +99,14 @@ object UpdateChecker {
         fun notes(release: Release) = if (withNotes) notesOf(client, release) else ""
 
         var best: Pair<Release, JSONObject>? = null
+        var manifestError: String? = null
         fun manifestOf(release: Release) = MANIFESTS.firstNotNullOfOrNull { name -> release.assets.firstOrNull { it.name == name } }
         for (release in candidates.filter { manifestOf(it) != null }.take(MAX_MANIFESTS)) {
             val manifest = try {
                 fetchManifest(client, manifestOf(release)!!)
             } catch (e: Exception) {
                 Logs.w("Update manifest of ${release.tag}: ${e.readableMessage}")
+                if (manifestError == null) manifestError = "${release.tag}: ${e.readableMessage}"
                 continue
             }
             if (manifest.optString("packageName") != context.packageName) continue
@@ -113,6 +115,7 @@ object UpdateChecker {
             if (best == null || code > best.second.optLong("versionCode")) best = release to manifest
         }
         best?.let { (release, manifest) -> return Result.Available(offerOf(context, release, manifest, notes(release))) }
+        manifestError?.let { return Result.Failed(it) }
 
         // Releases without a manifest predate the in-app updater: open them in the browser.
         val legacy = candidates.firstOrNull { manifestOf(it) == null } ?: return Result.UpToDate

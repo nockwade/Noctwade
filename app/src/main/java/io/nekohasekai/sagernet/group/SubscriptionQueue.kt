@@ -11,6 +11,8 @@ import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.readableMessage
+import io.nekohasekai.sagernet.outbound.`import`.ImportReport
+import io.nekohasekai.sagernet.outbound.`import`.ReportAction
 import io.nekohasekai.sagernet.validation.vtr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -41,14 +43,14 @@ object SubscriptionQueue {
     const val ACTION_RESOLVE_DOMAINS = "resolve_domains"
 
     /**
-     * Suffix of the file next to an [importFile] path that receives the imported count, followed by a line
+     * Suffix of the file next to the first [importFiles] path that receives the imported count, followed by a line
      * [IMPORT_REPORTED] when the import box already showed it.
      */
     const val IMPORT_COUNT_SUFFIX = ".count"
 
     const val IMPORT_REPORTED = "reported"
 
-    /** The directory of [importFile] payloads, under the app's cache directory. */
+    /** The directory of [importFiles] payloads, under the app's cache directory. */
     const val IMPORT_DIR = "import"
 
     private const val FOREGROUND_REASON = "subscriptions"
@@ -113,8 +115,10 @@ object SubscriptionQueue {
 
     private fun stateLocked(gid: Long, state: Int) = broadcast { it.onState(gid, state) }
 
-    internal fun report(gid: Long, title: String, text: String, popup: Boolean) =
-        broadcast { it.onReport(gid, title, text, popup) }
+    internal fun report(gid: Long, title: String, text: String, popup: Boolean, actions: List<ReportAction> = emptyList()) {
+        val encoded = ReportAction.toJson(actions)
+        broadcast { it.onReport(gid, title, text, popup, encoded) }
+    }
 
     internal fun error(gid: Long, message: String) = broadcast { it.onError(gid, message) }
 
@@ -204,8 +208,14 @@ object SubscriptionQueue {
         val content = url.trim()
         synchronized(lock) {
             enqueueLocked(Job(-1L, batch = false, foreground = true) {
-                val fetched = SubscriptionFetch.fetch(content, content, RequestIdentity.resolve(null))
-                if (fetched.error != null) {
+                val identity = RequestIdentity.resolve(null)
+                val fetched = SubscriptionFetch.fetch(content, content, identity)
+                if (fetched.hwid.refused()) {
+                    val refusal = ImportReport()
+                    refusal.addFatal(SubscriptionRefresh.hwidImportRefusal(identity.sendHwid, fetched.hwid))
+                    Logs.w(refusal.text())
+                    report(gid, vtr(R.string.validation_import_title), refusal.text(), true)
+                } else if (fetched.error != null) {
                     error(gid, fetched.error)
                 } else {
                     val emptyReason = if (SubscriptionRefresh.looksLikeWebPage(fetched.body)) vtr(R.string.validation_import_web_page) else ""
@@ -218,31 +228,39 @@ object SubscriptionQueue {
     }
 
     /**
-     * ImportText (GroupUpdater.cpp:392-399) for text the main process wrote to [path] (under cacheDir/[IMPORT_DIR]);
-     * the file is deleted. Returns once the job ran, with the imported count written to [path] + [IMPORT_COUNT_SUFFIX].
+     * ImportText / ImportFiles (GroupUpdater.cpp) for the texts the main process wrote to [paths] (under
+     * cacheDir/[IMPORT_DIR]), as one import with one report; the files are deleted. Returns once the job ran, with the
+     * imported count written to the first path + [IMPORT_COUNT_SUFFIX]. [fileNames] are the base names of the user's
+     * files the texts came from, "" for other text.
      */
-    fun importFile(path: String, gid: Long) {
-        val file = File(path).canonicalFile
-        if (file.parentFile != File(app.cacheDir, IMPORT_DIR).canonicalFile) {
-            Logs.w("Not an import file: $path")
+    fun importFiles(paths: List<String>, gid: Long, fileNames: List<String>) {
+        if (paths.isEmpty()) return
+        val dir = File(app.cacheDir, IMPORT_DIR).canonicalFile
+        val files = paths.map { File(it).canonicalFile }
+        files.firstOrNull { it.parentFile != dir }?.let {
+            Logs.w("Not an import file: $it")
             return
         }
-        val text = try {
-            file.readText()
-        } catch (e: Exception) {
-            Logs.w(e)
-            null
-        } finally {
-            file.delete()
+        val texts = ArrayList<String>(files.size)
+        val names = ArrayList<String>(files.size)
+        for ((i, file) in files.withIndex()) {
+            try {
+                texts.add(file.readText())
+                names.add(fileNames.getOrElse(i) { "" })
+            } catch (e: Exception) {
+                Logs.w(e)
+            } finally {
+                file.delete()
+            }
         }
         var count = 0
         var reported = false
-        if (text != null) {
+        if (texts.isNotEmpty()) {
             val done = CompletableDeferred<SubscriptionRefresh.ImportResult?>()
             synchronized(lock) {
                 enqueueLocked(Job(-1L, batch = false, foreground = true) {
                     try {
-                        done.complete(SubscriptionRefresh.importDocuments(gid, listOf(text)))
+                        done.complete(SubscriptionRefresh.importDocuments(gid, texts, fileNames = names))
                     } finally {
                         done.complete(null)
                     }
@@ -254,7 +272,7 @@ object SubscriptionQueue {
             }
         }
         val content = if (reported) "$count\n$IMPORT_REPORTED" else count.toString()
-        runCatching { File(file.path + IMPORT_COUNT_SUFFIX).writeText(content) }.onFailure { Logs.w(it) }
+        runCatching { File(files[0].path + IMPORT_COUNT_SUFFIX).writeText(content) }.onFailure { Logs.w(it) }
     }
 
     /**
@@ -296,20 +314,47 @@ object SubscriptionQueue {
     }
 
     /**
-     * requestUrlTest (GroupUpdater.cpp:658-667): the URL test waits for any running test session; the follow-up
-     * goes back through the queue, so it never races another job over the group.
+     * startUrlTest (GroupUpdater.cpp:1452-1462): the URL test waits for any running test session; the follow-up
+     * goes back through the queue, so it never races another job over the group. Only what fails from testedSince on
+     * (seconds, as latency_at) is this run's verdict.
      */
     internal fun requestUrlTest(gid: Long, profileIds: List<Long>) {
         outstanding.update { it + 1 }
         scope.launch {
             try {
-                try {
+                val testedSince = System.currentTimeMillis() / 1000
+                val completed = try {
                     TestEngine.queueUrlTests(profileIds)
+                } catch (e: Exception) {
+                    if (e is CancellationException) ensureActive() else Logs.w(e)
+                    false
+                }
+                synchronized(lock) {
+                    enqueueLocked(Job(-1L, batch = false, foreground = false) {
+                        SubscriptionRefresh.afterUrlTest(gid, testedSince, completed)
+                    })
+                }
+            } finally {
+                outstanding.update { it - 1 }
+            }
+        }
+    }
+
+    /**
+     * The country tester (SetCountryTester, TestRunner::queueIpTests): an IP test of [profileIds] once no session
+     * runs; afterCountryTest goes back through the queue.
+     */
+    internal fun requestCountryTest(gid: Long, profileIds: List<Long>) {
+        outstanding.update { it + 1 }
+        scope.launch {
+            try {
+                try {
+                    TestEngine.queueIpTests(profileIds)
                 } catch (e: Exception) {
                     if (e is CancellationException) ensureActive() else Logs.w(e)
                 }
                 synchronized(lock) {
-                    enqueueLocked(Job(-1L, batch = false, foreground = false) { SubscriptionRefresh.afterUrlTest(gid) })
+                    enqueueLocked(Job(-1L, batch = false, foreground = false) { SubscriptionRefresh.afterCountryTest(gid) })
                 }
             } finally {
                 outstanding.update { it - 1 }

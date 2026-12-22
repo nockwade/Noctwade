@@ -14,12 +14,13 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
+import androidx.appcompat.widget.TooltipCompat
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
-import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
@@ -46,6 +47,8 @@ import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
+import io.nekohasekai.sagernet.ui.profiles.GroupActions
+import io.nekohasekai.sagernet.ui.profiles.GroupListPopup
 import io.nekohasekai.sagernet.ui.profiles.GroupMenu
 import io.nekohasekai.sagernet.ui.profiles.ProfileImports
 import io.nekohasekai.sagernet.ui.profiles.ProfileItemMenu
@@ -68,6 +71,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import io.nekohasekai.sagernet.ktx.animationsEnabled
+import io.nekohasekai.sagernet.ktx.openNavigation
 
 /**
  * The profiles screen: one tab per group in `display_order` (the desktop main window's group tabs), the current tab is
@@ -106,7 +111,7 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
 
         /**
          * The picker: a tap returns the profile to the activity, a [SelectCallback]; [selected] is highlighted.
-         * [hideAutoSelectors] for slots that need a fixed server (front / landing proxy, chain hops).
+         * [hideAutoSelectors] for slots that need a fixed server (front / landing proxy).
          */
         fun forSelection(selected: ProxyEntity?, @StringRes titleRes: Int, hideAutoSelectors: Boolean = false) =
             ConfigurationFragment().apply {
@@ -146,6 +151,9 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
     }
 
     private lateinit var tabLayout: TabLayout
+    private lateinit var tabBar: View
+    private lateinit var groupListButton: View
+    private var groupList: GroupListPopup? = null
     private lateinit var pager: ViewPager2
     private lateinit var pagerAdapter: ProfilesPagerAdapter
     private var mediator: TabLayoutMediator? = null
@@ -167,6 +175,7 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
 
     /** A toolbar long press waiting for its tab's first load: group id to profile id. */
     private var pendingReveal: Pair<Long, Long>? = null
+    private var tabScrollPending = false
 
     var testState = TestUiState()
         private set
@@ -222,19 +231,22 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
 
         setUpToolbar()
         tabLayout = view.findViewById(R.id.group_tab)
+        tabBar = view.findViewById(R.id.group_tab_bar)
+        groupListButton = view.findViewById(R.id.group_list_button)
         pager = view.findViewById(R.id.group_pager)
         groupProgress = view.findViewById(R.id.group_progress)
         runtimeStatus = view.findViewById(R.id.runtime_status)
         panelContainer = view.findViewById(R.id.test_panel_container)
-        tabLayout.applyInsetPadding(horizontal = true)
+        tabBar.applyInsetPadding(horizontal = true)
+        setUpGroupListButton()
         runtimeStatus.applyInsetPadding(horizontal = true)
         // the panel keeps its content above the navigation bar, the stats bar and the FAB itself
         panelContainer.applyInsetMargin(horizontal = true)
-        val card = SubscriptionInfoCard(view.findViewById(R.id.subscription_card))
+        val card = SubscriptionInfoCard(view.findViewById(R.id.subscription_card)) { GroupActions.hideCard(this, it.id) }
         card.view.applyInsetMargin(horizontal = true)
         infoCard = card
         header = ProfilesHeader(
-            view as ViewGroup, view.findViewById(R.id.toolbar), tabLayout, runtimeStatus, card.view,
+            view as ViewGroup, view.findViewById(R.id.toolbar), tabBar, runtimeStatus, card.view,
             autoHide = config.screenHeightDp < COMPACT_HEIGHT_DP && !SagerNet.isTv,
             pinned = ::headerPinned,
             frozen = { lists.any { it.adapter.dragging } },
@@ -251,7 +263,7 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
         pager.adapter = pagerAdapter
         pager.offscreenPageLimit = 2
         applyGroups(GroupRepo.all(), initialGroupId())
-        mediator = TabLayoutMediator(tabLayout, pager) { tab, position ->
+        mediator = TabLayoutMediator(tabLayout, pager, true, animationsEnabled()) { tab, position ->
             pagerAdapter.groups.getOrNull(position)?.let { tab.text = tabLabel(it) }
             tab.view.setOnLongClickListener {
                 if (!select) pagerAdapter.groups.getOrNull(tab.position)?.let(::editGroup)
@@ -303,6 +315,8 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
         if (!select) {
             testPanel = TestPanelController(this, panelContainer, side = sidePanel).apply {
                 onSelectProfile = { id -> selectProfile(id, toggleOnTv = false) }
+                onSorted = { groupId, id -> revealSorted(groupId, id) }
+                onShowProfile = { id -> showProfile(id) }
                 onHeightChanged = { height ->
                     if (height != panelHeight) {
                         panelHeight = height
@@ -328,6 +342,7 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
         testPanel = null
         panelHeight = 0
         header = null
+        infoCard?.dismissDetails()
         infoCard = null
         sidePanelShown = false
         pager.unregisterOnPageChangeCallback(pageCallback)
@@ -336,7 +351,10 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
         selection.reset()
         lists.clear()
         pendingReveal = null
+        tabScrollPending = false
         searchView = null
+        groupList?.dismiss()
+        groupList = null
         super.onDestroyView()
     }
 
@@ -395,11 +413,31 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
      */
     private fun showActiveProfile() {
         val id = pickedOrSelectedId()
-        val owner = viewLifecycleOwnerLiveData.value ?: return
         if (id <= 0L || query.isNotEmpty() || selection.active) {
             currentList()?.scrollToProfile(id)
             return
         }
+        revealInTab(id)
+    }
+
+    /** show_running_profile (mainwindow_profiles.cpp:702-730): the running profile in its tab, leaving the search. */
+    fun showRunningProfile() {
+        if (view == null || select || !serviceStarted || currentProfile <= 0L) return
+        if (query.isNotEmpty()) clearSearch()
+        if (selection.active) {
+            currentList()?.scrollToProfile(currentProfile)
+            return
+        }
+        revealInTab(currentProfile)
+    }
+
+    /** The test panel's fastest profile (the data view's show-profile link, DataViewGenerator.cpp:380-384). */
+    private fun showProfile(id: Long) {
+        if (query.isNotEmpty() || selection.active) currentList()?.revealProfile(id) else revealInTab(id)
+    }
+
+    private fun revealInTab(id: Long) {
+        val owner = viewLifecycleOwnerLiveData.value ?: return
         owner.lifecycleScope.launch {
             val groupId = withContext(Dispatchers.IO) { ProfileManager.getProfile(id)?.groupId } ?: 0L
             val index = pagerAdapter.indexOf(groupId)
@@ -410,6 +448,16 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
             if (pager.currentItem != index) pager.setCurrentItem(index, false)
             val list = listFor(groupId)
             if (list != null && list.adapter.loaded) list.revealProfile(id) else pendingReveal = groupId to id
+        }
+    }
+
+    /** After a sort from the test panel: brings the group's fastest profile into view once the new order is shown. */
+    private fun revealSorted(groupId: Long, profileId: Long) {
+        val owner = viewLifecycleOwnerLiveData.value ?: return
+        owner.lifecycleScope.launch {
+            val list = listFor(groupId) ?: return@launch
+            list.adapter.reload()?.join()
+            if (query.isEmpty() && !selection.active) list.revealProfile(profileId)
         }
     }
 
@@ -502,7 +550,9 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
     }
 
     private fun applyGroups(groups: List<ProxyGroup>, targetGroupId: Long) {
-        if (!pagerAdapter.submit(groups)) {
+        if (pagerAdapter.submit(groups)) {
+            scrollTabsAfterLayout()
+        } else {
             groups.forEachIndexed { index, group -> tabLayout.getTabAt(index)?.text = tabLabel(group) }
         }
         val single = groups.size < 2
@@ -511,6 +561,54 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
         val index = pagerAdapter.indexOf(targetGroupId).takeIf { it >= 0 } ?: 0
         if (pager.currentItem != index) pager.setCurrentItem(index, false)
         onPageShown()
+    }
+
+    /**
+     * TabLayoutMediator rebuilds every tab on a structural change and scrolls the strip at once, but TabLayout pools only
+     * 12 tab views: the rebuilt tabs carry other tabs' old bounds or none, so the selected tab can end up off screen.
+     * The strip is scrolled again once the new tabs are laid out.
+     */
+    private fun scrollTabsAfterLayout() {
+        if (tabScrollPending) return
+        tabScrollPending = true
+        val tabs = tabLayout
+        tabs.doOnNextLayout {
+            if (tabs === tabLayout) tabScrollPending = false
+            val selected = tabs.selectedTabPosition
+            if (selected >= 0) tabs.setScrollPosition(selected, 0f, false)
+        }
+    }
+
+    private fun setUpGroupListButton() {
+        TooltipCompat.setTooltipText(groupListButton, groupListButton.contentDescription)
+        groupListButton.setOnClickListener { showGroupList() }
+        val update = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> tabBar.post { updateGroupListButton() } }
+        tabBar.addOnLayoutChangeListener(update)
+        tabLayout.getChildAt(0)?.addOnLayoutChangeListener(update)
+    }
+
+    /** refresh_group_list_button (mainwindow_groups.cpp:416-420): the list button shows while the tabs do not fit. */
+    private fun updateGroupListButton() {
+        if (view == null) return
+        // the tabs' own widths: TabLayout stretches a narrower strip to its width
+        val strip = tabLayout.getChildAt(0) as? ViewGroup ?: return
+        var tabs = strip.paddingStart + strip.paddingEnd
+        for (i in 0 until strip.childCount) tabs += strip.getChildAt(i).width
+        val room = tabBar.width - tabBar.paddingStart - tabBar.paddingEnd
+        val overflow = tabBar.isVisible && room > 0 && tabs > room
+        if (groupListButton.isVisible != overflow) groupListButton.isVisible = overflow
+    }
+
+    /** show_group_list (mainwindow_groups.cpp:422-429). */
+    private fun showGroupList() {
+        if (groupList?.isShowing == true || !::pagerAdapter.isInitialized) return
+        val groups = pagerAdapter.groups
+        if (groups.isEmpty()) return
+        groupList = GroupListPopup(groupListButton, groups, currentGroupId, ::tabLabel) { id ->
+            val index = pagerAdapter.indexOf(id)
+            if (view != null && index >= 0) pager.setCurrentItem(index, false)
+        }.also { it.show() }
+        header?.show()
     }
 
     private val pageCallback = object : ViewPager2.OnPageChangeCallback() {
@@ -571,9 +669,9 @@ class ConfigurationFragment : ToolbarFragment(R.layout.layout_group_list),
         header?.update()
     }
 
-    /** What keeps the header shown: the selection's actions, the search, the keyboard. */
+    /** What keeps the header shown: the selection's actions, the search, the group list, the keyboard. */
     private fun headerPinned(): Boolean =
-        selection.active || query.isNotEmpty() || searchView?.isIconified == false ||
+        selection.active || query.isNotEmpty() || searchView?.isIconified == false || groupList?.isShowing == true ||
             view?.let { ViewCompat.getRootWindowInsets(it) }?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     override suspend fun groupAdd(group: ProxyGroup) {

@@ -17,3 +17,9 @@ Noctwade is licensed GPL-3.0 (see LICENSE). It includes or builds on:
 Rule-set snapshots are in `app/src/main/assets/noctwade-rule-sets/` with URLs and checksums in `sources.json`. Route templates and the router UI follow the layout of [v2rayNG](https://github.com/2dust/v2rayNG) as an inspiration; no v2rayNG code is included. Backgrounds are gradients and animations drawn in code; the app icons and built-in halo shaders were made for Noctwade (some artwork with the help of an AI image generator). Noctwade ships no theme packs: packs and the art in them come from their makers and are not part of Noctwade.
 
 "Throne", "NekoBox", "SagerNet" and "sing-box" belong to their respective owners. Noctwade is unofficial.
+
+## Documentation and build resources
+
+The banner in `docs/images/noctwade.png` is an original geometric illustration for Noctwade. The wordmark uses [Unbounded](app/src/main/assets/licenses/unbounded-OFL.txt). The other images in `docs/images/` are Noctwade UI renders with demo data, including [Lucide](app/src/main/assets/licenses/lucide.txt) icons and [flag-icons](app/src/main/assets/noctwade-flags/LICENSE.txt). No third-party character packs are shown or distributed.
+
+The build also fetches [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard) including Noto Color Emoji (SIL OFL; see the bundled dashboard's `licenses/` directory). The [built-in routing sets](buildScript/fetch_rulesets.sh) use the upstream [routeprofiles catalog](https://github.com/throneproj/routeprofiles/blob/rule-set/srslist.h). The respective project licences and notices apply.

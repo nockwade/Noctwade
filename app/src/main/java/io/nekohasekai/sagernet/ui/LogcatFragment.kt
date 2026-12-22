@@ -3,15 +3,19 @@ package io.nekohasekai.sagernet.ui
 import android.annotation.SuppressLint
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
+import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 import android.text.TextUtils
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.LeadingMarginSpan
 import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
@@ -29,6 +33,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
@@ -52,11 +57,12 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.regex.PatternSyntaxException
+import kotlin.math.roundToInt
 
 /**
- * The desktop's log browser (mainwindow_log.cpp): a live tail of core.log with a filter behind a toolbar button (case
- * and regex toggles, match count, highlighted hits) that follows new lines only while scrolled to the bottom; scrolled
- * up, new lines wait and merge on the way back down.
+ * The desktop's log browser (mainwindow_log.cpp): a live tail of core.log, coloured by [LogHighlighter], with a filter
+ * behind a toolbar button (case and regex toggles, match count, highlighted hits) that follows new lines only while
+ * scrolled to the bottom; scrolled up, new lines wait and merge on the way back down.
  */
 class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
     Toolbar.OnMenuItemClickListener {
@@ -90,6 +96,7 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
     private class LogLine(val text: String, var visible: Boolean)
 
     lateinit var binding: LayoutLogcatBinding
+    private lateinit var highlighter: LogHighlighter
 
     private val lines = ArrayDeque<LogLine>()
     private var linesChars = 0
@@ -168,6 +175,11 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
         hitBackground = if (dark) Color.rgb(150, 110, 0) else Color.rgb(255, 225, 90)
         hitForeground = if (dark) Color.WHITE else Color.BLACK
         searchTextColors = binding.logSearch.textColors
+        // The desktop's log body is the window's text colour, which the muted and level colours are measured against.
+        binding.textview.setTextColor(
+            MaterialColors.getColor(view.context, android.R.attr.textColorPrimary, binding.textview.currentTextColor)
+        )
+        highlighter = LogHighlighter(LogPalette.of(binding.textview))
 
         binding.scroolview.applyListInsets(ime = true)
         binding.logFilterBar.applyInsetPadding(horizontal = true)
@@ -228,13 +240,6 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
             isEnabled = redact
             isChecked = redact && hideDestinations
         }
-    }
-
-    private fun colorForLine(line: String): Int = when {
-        line.contains("INFO[") || line.contains(" [Info]") -> 0xFF86C166.toInt()
-        line.contains("ERROR[") || line.contains(" [Error]") -> Color.RED
-        line.contains("WARN[") || line.contains(" [Warning]") -> 0xFFFFA000.toInt()
-        else -> Color.GRAY
     }
 
     private suspend fun followLog() {
@@ -357,9 +362,11 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
         if (out.isNotEmpty()) out.append('\n')
         val start = out.length
         out.append(text)
-        out.setSpan(ForegroundColorSpan(colorForLine(text)), start, out.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+        val gutter = highlighter.paint(out, start, text)
+        // A wrapped line continues at its own gutter, so the time and level column stays clear.
+        if (gutter > 0) out.setSpan(HangingIndent(gutter, hangingIndent(text, 0, gutter)), start, out.length, SPAN_EXCLUSIVE_EXCLUSIVE)
         val pattern = search ?: return
-        // Last, so search hits paint over the level colour. One Matcher per line: findAll makes one per hit, and each
+        // Last, so search hits paint over the syntax colours. One Matcher per line: findAll makes one per hit, and each
         // copies the whole line.
         val matcher = pattern.toPattern().matcher(text)
         var hits = 0
@@ -371,6 +378,14 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
             out.setSpan(ForegroundColorSpan(hitForeground), from, to, SPAN_EXCLUSIVE_EXCLUSIVE)
             hits++
         }
+    }
+
+    /** The width of [text]'s [gutter] characters from [start] in the log font, at most half the text width. */
+    private fun hangingIndent(text: CharSequence, start: Int, gutter: Int): Int {
+        val view = binding.textview
+        val indent = view.paint.measureText(text, start, start + gutter)
+        val room = view.width - view.totalPaddingLeft - view.totalPaddingRight
+        return (if (room > 0) minOf(indent, room / 2f) else indent).roundToInt()
     }
 
     private fun scrollRange(): Int {
@@ -464,6 +479,11 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
         } else {
             binding.textview.setTextSize(TypedValue.COMPLEX_UNIT_PX, defaultTextSize)
         }
+        // Gutters are measured in this font, so the lines already shown are re-measured; the size change relayouts them.
+        val document = binding.textview.editableText ?: return
+        for (span in document.getSpans(0, document.length, HangingIndent::class.java)) {
+            span.indent = hangingIndent(document, document.getSpanStart(span), span.gutter)
+        }
     }
 
     /** The desktop's "Log Browser Font Size"; Android has a single monospace family, so there is no family picker. */
@@ -546,6 +566,16 @@ class LogcatFragment : ToolbarFragment(R.layout.layout_logcat),
         return true
     }
 
+}
+
+/** InspectLogLine's hanging indent: no margin on a line's first row, [indent] (its first [gutter] characters) on the rest. */
+private class HangingIndent(val gutter: Int, var indent: Int) : LeadingMarginSpan {
+    override fun getLeadingMargin(first: Boolean): Int = if (first) 0 else indent
+
+    override fun drawLeadingMargin(
+        c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence, start: Int,
+        end: Int, first: Boolean, layout: Layout?,
+    ) = Unit
 }
 
 /**

@@ -291,13 +291,19 @@ internal class CharacterHome(
                 scrim.layoutParams = it
             }
         }
-        // Her feet sit a little below the screen (place() pushes her down by 5% of her height).
-        val feet = height + mh * .05f
-        val centre = width - mw / 2f + mw * .22f
+        // Hidden interface: she grows about her feet and her head moves to the middle, its top just under the
+        // connect button (which stays where it is), so her face is never behind it. She is made big enough to
+        // fill the screen from there down to about her knees; the rest goes under the dark fade and the edge.
+        val fh = figureHeight.takeIf { it > 0f } ?: (mh * figure.span)
+        val feet = if (feetLine > 0f) feetLine else height + mh * .05f
+        val centre = if (headX > 0f) headX else width - mw / 2f + mw * .22f
         layer.pivotX = centre
         layer.pivotY = feet
-        val scale = if (zoomed) minOf(height * .98f / mh, width * 1.2f / mw).coerceAtLeast(1f) else 1f
+        val clearOf = shownOrb?.takeIf { it.height > 0 }?.let { layoutBottom(it) } ?: (height * .30f)
+        val headTarget = clearOf + dp(14)
+        val scale = if (zoomed) ((height - headTarget) / (fh * .80f)).coerceIn(1f, height * .95f / fh) else 1f
         val shift = if (zoomed) width / 2f - centre else 0f
+        val lift = if (zoomed) headTarget - (feet - fh * scale) else 0f
         // The box ends just above the bottom padding of the scrolling content; the connect button stays where it is.
         val bottomLimit = height - maxOf(scroll.paddingBottom, content.paddingBottom) - dp(4)
         // Layout positions (no transforms): the content column starts at the scene's top-left.
@@ -308,6 +314,7 @@ internal class CharacterHome(
             layer.scaleX = scale
             layer.scaleY = scale
             layer.translationX = shift
+            layer.translationY = lift
             dialog.translationY = boxShift
             if (!zoomed) freeClip(false)
             return
@@ -319,6 +326,7 @@ internal class CharacterHome(
             .scaleX(scale)
             .scaleY(scale)
             .translationX(shift)
+            .translationY(lift)
             .setDuration(ZOOM_MS)
             .setInterpolator(NoctwadeMotion.soft)
             .withEndAction { if (!zoomed) freeClip(false) }
@@ -469,9 +477,11 @@ internal class CharacterHome(
                         }
                         .getOrNull()
                 }
+            val figure = decoded.firstOrNull { it.first == Face.IDLE }?.second?.let { runCatching { CharacterFigure.of(it) }.getOrNull() }
             main.post {
                 val home = weak.get() ?: return@post
                 if (home.destroyed) return@post
+                home.figure = figure ?: CharacterFigure.WHOLE
                 home.halo?.let {
                     if (haloImage != null) it.setBitmap(haloImage) else it.loadShader()
                     it.visibility = if (it.hasContent()) View.VISIBLE else View.GONE
@@ -484,35 +494,47 @@ internal class CharacterHome(
         }
     }
 
+    /** Where her head and feet are in the sprite (found once, off the main thread). */
+    private var figure = CharacterFigure.WHOLE
+
+    /** Her place at rest, in scene coordinates without the zoom: the feet line, head to feet, the middle of her head. */
+    private var feetLine = 0f
+    private var figureHeight = 0f
+    private var headX = 0f
+
+    /**
+     * Every character gets the same height from the top of her head to her feet, whatever else her picture holds
+     * (a halo, a raised weapon, a big tool, empty margins): those parts may reach past the screen's edge instead of
+     * shrinking her. Her head is set at the same place across the screen, near the right edge behind the cards.
+     */
     private fun place(width: Int, height: Int) {
         val idle = frames[Face.IDLE] ?: return
         if (width <= 0 || height <= 0) return
         val ratio = idle.width.toFloat() / idle.height
-        // A wide sprite (a whole weapon, long hair) is made smaller so it still fits the screen width.
-        val h = (height * .58f).toInt().coerceAtMost((width / ratio * .9f).toInt())
+        val fig = figure
+        val wanted = minOf(height * FIGURE, width * 1.25f)
+        val h = (wanted / fig.span).coerceAtMost(height * 1.4f).toInt()
         val w = (h * ratio).toInt()
-        mascot.layoutParams =
-            (mascot.layoutParams as FrameLayout.LayoutParams).apply {
-                this.width = w
-                this.height = h
-                bottomMargin = -(h * .05f).toInt()
-            }
-        mascot.translationX = w * .22f
-        mascot.pivotX = w / 2f
-        mascot.pivotY = h.toFloat()
-        halo?.let {
-            it.layoutParams =
-                (it.layoutParams as FrameLayout.LayoutParams).apply {
+        figureHeight = h * fig.span
+        // The feet a little below the screen's edge, as before.
+        feetLine = height + figureHeight * .04f
+        val margin = -(feetLine + (1f - fig.feet) * h - height).toInt()
+        headX = width * HEAD_AT
+        // Laid out at the right edge (gravity END), then moved so the middle of her head is at headX.
+        val shift = headX - (width - w + fig.headX * w)
+        for (v in listOfNotNull(mascot, halo)) {
+            v.layoutParams =
+                (v.layoutParams as FrameLayout.LayoutParams).apply {
                     this.width = w
                     this.height = h
-                    bottomMargin = -(h * .05f).toInt()
+                    bottomMargin = margin
                 }
-            it.translationX = w * .22f
-            it.pivotX = w / 2f
-            it.pivotY = h.toFloat()
+            v.translationX = shift
+            v.pivotX = fig.headX * w
+            v.pivotY = fig.feet * h
         }
         // The dialogue ends before her face so she stays visible beside it.
-        faceMargin = (w * .40f - 20 * density).toInt().coerceIn(dp(48), dp(120))
+        faceMargin = (width - headX + figureHeight * .07f - 20 * density).toInt().coerceIn(dp(48), dp(150))
         applyBoxMargin()
         layer.requestLayout()
         if (zoomed) applyZoom(false)
@@ -933,6 +955,12 @@ internal class CharacterHome(
 
     companion object {
         private const val ZOOM_MS = 520L
+
+        /** Head to feet, as a share of the screen's height, for every character at rest. */
+        private const val FIGURE = .52f
+
+        /** Where the middle of her head is across the screen at rest. */
+        private const val HEAD_AT = .78f
         private const val BODY_SP = 16f
         private const val BODY_MIN_SP = 13f
         private const val BODY_LINES = 3

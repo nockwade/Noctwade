@@ -27,17 +27,31 @@ class PresentationAndRoutingTest {
                 """{"RouteOrder":"block-proxy-direct","BlockSites":["geosite:category-ads"],"ProxySites":["geosite:youtube"],"DirectSites":["geosite:category-ru"],"DirectIp":["geoip:direct"]}"""
             )
         assertEquals(OutboundIds.PROXY, p.default_outbound_id)
-        assertEquals("reject", p.rules[1].action)
-        assertEquals(OutboundIds.PROXY, p.rules[2].outbound_id)
-        assertEquals(OutboundIds.DIRECT, p.rules[3].outbound_id)
+        assertEquals("reject", p.rules[0].action)
+        assertEquals(OutboundIds.PROXY, p.rules[1].outbound_id)
+        assertEquals(OutboundIds.DIRECT, p.rules[2].outbound_id)
         assertTrue(
-            p.rules[3].rule_set.any {
+            p.rules[2].rule_set.any {
                 it.contains("roscomvpn-geoip/master/release/sing-box/direct.srs")
             }
         )
         assertEquals(1, p.directSites().size)
         assertEquals(1, p.directIps().size)
         assertTrue(p.directSites()[0].startsWith("ruleset:category-ru-srs-"))
+    }
+
+    @Test
+    fun singleRuleIsValidEvenWithoutStoredDnsRule() {
+        val p = NoctwadeRouting.roscom(
+            """{"RouteOrder":"block-proxy-direct","BlockSites":["full:example.com"]}"""
+        )
+        assertEquals("reject", p.rules.single().action)
+        assertEquals(listOf("example.com"), p.rules.single().domain)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun emptyRoscomRulesAreRejected() {
+        NoctwadeRouting.roscom("""{"RouteOrder":"block-proxy-direct"}""")
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -51,9 +65,9 @@ class PresentationAndRoutingTest {
             NoctwadeRouting.roscom(
                 """{"RouteOrder":"block-proxy-direct","DirectSites":["geosite:private","full:example.com"],"DirectIp":["10.0.0.0/8"]}"""
             )
-        assertEquals(4, p.rules.size)
+        assertEquals(3, p.rules.size)
         assertTrue(
-            p.rules.drop(1).all {
+            p.rules.all {
                 listOf(it.rule_set, it.ip_cidr, it.domain).count { v -> v.isNotEmpty() } == 1
             }
         )
@@ -81,11 +95,11 @@ class PresentationAndRoutingTest {
                 "wld",
                 "wldc",
             ),
-            p.rules.drop(1).map { it.name },
+            p.rules.map { it.name },
         )
-        assertEquals(listOf("::/0"), p.rules[3].ip_cidr)
+        assertEquals(listOf("::/0"), p.rules[2].ip_cidr)
         assertTrue(
-            p.rules.subList(4, 8).all { it.action == "reject" && it.reject_method == "drop" }
+            p.rules.subList(3, 7).all { it.action == "reject" && it.reject_method == "drop" }
         )
         assertEquals(OutboundIds.PROXY, p.default_outbound_id)
         assertFalse(p.custom_dns)
@@ -119,8 +133,13 @@ class PresentationAndRoutingTest {
                 )
                 .build(1L)
         assertNull(result.error)
-        val sets =
-            org.json.JSONObject(result.coreConfig).getJSONObject("route").getJSONArray("rule_set")
+        val route = org.json.JSONObject(result.coreConfig).getJSONObject("route")
+        // Throne 2.1.2 adds this rule during generation, not in RouteProfile.defaultProfile().
+        val rules = route.getJSONArray("rules")
+        assertEquals(1, (0 until rules.length()).count {
+            rules.getJSONObject(it).optString("action") == "hijack-dns"
+        })
+        val sets = route.getJSONArray("rule_set")
         assertEquals(10, sets.length())
         for (i in 0 until sets.length()) assertEquals(
             "local",

@@ -27,7 +27,6 @@ half4 main(float2 fragCoord) {
 
     float k = outer + inner * 0.9 + base + glow;
     float3 col = mix(iColor.rgb, iColor2.rgb, smoothstep(0.74, 0.89, d));
-    col = mix(col, float3(1.0), 0.2 * (outer + inner));
     float alpha = clamp(k, 0.0, 1.0) * (0.8 + 0.2 * iConnected);
     alpha *= smoothstep(0.58, 0.66, d) * (1.0 - smoothstep(0.96, 1.0, d));
     return half4(half3(col * alpha), half(alpha));

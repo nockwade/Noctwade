@@ -168,7 +168,7 @@ internal object NoctwadeRouting {
                     }
                 )
         }
-        require(p.rules.size > 1) { "RoscomVPN returned no routing rules" }
+        require(p.rules.isNotEmpty()) { "RoscomVPN returned no routing rules" }
         return p
     }
 }

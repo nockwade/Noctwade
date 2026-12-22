@@ -26,6 +26,7 @@ import io.nekohasekai.sagernet.ktx.getColorAttr
 import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
 import io.nekohasekai.sagernet.ui.SwitchActivity
 import io.nekohasekai.sagernet.utils.Theme
+import io.throneproj.mobile.Mobile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +51,7 @@ class ServiceNotification(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 
         // notificationActions entries; the template shows at most three buttons, in this order.
+        const val MAX_ACTIONS = 3
         const val ACTION_STOP = "stop"
         const val ACTION_PREVIOUS = "previous"
         const val ACTION_NEXT = "next"
@@ -60,7 +62,7 @@ class ServiceNotification(
 
         fun notificationActions(): List<String> {
             val stored = DataStore.configurationStore.getStringList(Key.NOTIFICATION_ACTIONS) ?: return DEFAULT_ACTIONS
-            return ACTION_ORDER.filter { it in stored }.take(3)
+            return ACTION_ORDER.filter { it in stored }.take(MAX_ACTIONS)
         }
 
         fun genTitle(ent: ProxyEntity): String {
@@ -75,47 +77,42 @@ class ServiceNotification(
     /** Whether the screen is on; the traffic looper stops polling the core while it is off. */
     val screenOn = MutableStateFlow(SagerNet.power.isInteractive)
 
+    /** The speed and totals last posted; an idle tunnel would otherwise re-post the same notification every second. */
+    private var postedSpeed: String? = null
+    private var postedTotal: String? = null
+
     suspend fun postNotificationSpeedUpdate(stats: SpeedDisplayData) {
-        useBuilder {
-            if (showDirectSpeed) {
-                val speedDetail = (service as Context).getString(
-                    R.string.speed_detail, service.getString(
-                        R.string.speed, Formatter.formatFileSize(service, stats.txRateProxy)
-                    ), service.getString(
-                        R.string.speed, Formatter.formatFileSize(service, stats.rxRateProxy)
-                    ), service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.txRateDirect)
-                    ), service.getString(
-                        R.string.speed,
-                        Formatter.formatFileSize(service, stats.rxRateDirect)
-                    )
-                )
-                it.setStyle(NotificationCompat.BigTextStyle().bigText(speedDetail))
-                it.setContentText(speedDetail)
-            } else {
-                val speedSimple = (service as Context).getString(
-                    R.string.traffic, service.getString(
-                        R.string.speed, Formatter.formatFileSize(service, stats.txRateProxy)
-                    ), service.getString(
-                        R.string.speed, Formatter.formatFileSize(service, stats.rxRateProxy)
-                    )
-                )
-                it.setContentText(speedSimple)
-            }
-            it.setSubText(
-                service.getString(
-                    R.string.traffic,
-                    Formatter.formatFileSize(service, stats.txTotal),
-                    Formatter.formatFileSize(service, stats.rxTotal)
-                )
+        service as Context
+        fun speed(bytes: Long) = service.getString(R.string.speed, Formatter.formatFileSize(service, bytes))
+        val direct = showDirectSpeed
+        val text = if (direct) {
+            service.getString(
+                R.string.speed_detail,
+                speed(stats.txRateProxy), speed(stats.rxRateProxy), speed(stats.txRateDirect), speed(stats.rxRateDirect),
             )
+        } else {
+            service.getString(R.string.traffic, speed(stats.txRateProxy), speed(stats.rxRateProxy))
         }
-        update()
+        val total = service.getString(
+            R.string.traffic,
+            Formatter.formatFileSize(service, stats.txTotal),
+            Formatter.formatFileSize(service, stats.rxTotal)
+        )
+        val changed = useBuilder {
+            if (text == postedSpeed && total == postedTotal) return@useBuilder false
+            postedSpeed = text
+            postedTotal = total
+            it.setStyle(if (direct) NotificationCompat.BigTextStyle().bigText(text) else null)
+            it.setContentText(text)
+            it.setSubText(total)
+            true
+        }
+        if (changed) update()
     }
 
     suspend fun postNotificationTitle(newTitle: String) {
         useBuilder {
+            title = newTitle
             it.setContentTitle(newTitle)
         }
         update()
@@ -123,12 +120,16 @@ class ServiceNotification(
 
     /** A restart in place: the new profile's title and buttons, and no speed of the old one. */
     suspend fun refresh(newTitle: String) {
+        blocking = false
         updateActions()
         useBuilder {
+            title = newTitle
             it.setContentTitle(newTitle)
             it.setContentText(null)
             it.setSubText(null)
             it.setStyle(null)
+            postedSpeed = null
+            postedTotal = null
         }
         update()
     }
@@ -138,6 +139,26 @@ class ServiceNotification(
         useBuilder {
             it.setContentText(text)
             if (text == null) it.setProgress(0, 0, false) else it.setProgress(100, percent.coerceAtLeast(0), percent < 0)
+            postedSpeed = null
+        }
+        update()
+    }
+
+    /** Stopped behind the kill switch: its title and the one button that turns it off. */
+    suspend fun postBlocking() {
+        service as Context
+        blocking = true
+        updateActions()
+        useBuilder {
+            title = service.getString(R.string.kill_switch_blocking)
+            it.setContentTitle(title)
+            it.setContentText(null)
+            it.setSubText(null)
+            it.setStyle(null)
+            it.setProgress(0, 0, false)
+            it.priority = NotificationCompat.PRIORITY_LOW
+            postedSpeed = null
+            postedTotal = null
         }
         update()
     }
@@ -148,7 +169,33 @@ class ServiceNotification(
         update()
     }
 
-    private val showDirectSpeed = DataStore.showDirectSpeed
+    /**
+     * The notification settings changed: buttons and speed style are read again, and [newTitle] (the profile title
+     * under the new group setting) replaces [oldTitle] only while that one is shown, not a switching or measuring one.
+     */
+    suspend fun reloadSettings(oldTitle: String?, newTitle: String?) {
+        showDirectSpeed = DataStore.showDirectSpeed
+        updateActions()
+        useBuilder {
+            if (newTitle != null && title == oldTitle) {
+                title = newTitle
+                it.setContentTitle(newTitle)
+            }
+            postedSpeed = null
+        }
+        update()
+    }
+
+    @Volatile
+    private var showDirectSpeed = DataStore.showDirectSpeed
+
+    @Volatile
+    private var blocking = false
+
+    private var title: String = title
+
+    @Volatile
+    private var closed = false
 
     private val builder = NotificationCompat.Builder(service as Context, channel)
         .setWhen(0)
@@ -162,11 +209,7 @@ class ServiceNotification(
 
     private val buildLock = Mutex()
 
-    private suspend fun useBuilder(f: (NotificationCompat.Builder) -> Unit) {
-        buildLock.withLock {
-            f(builder)
-        }
-    }
+    private suspend fun <T> useBuilder(f: (NotificationCompat.Builder) -> T): T = buildLock.withLock { f(builder) }
 
     init {
         service as Context
@@ -179,6 +222,8 @@ class ServiceNotification(
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
         })
+        // Auto-selectors probe less often while the screen is off.
+        Mobile.setScreenOff(!screenOn.value)
 
         runOnMainDispatcher {
             updateActions()
@@ -193,6 +238,15 @@ class ServiceNotification(
         val canCycle = (ACTION_NEXT in actions || ACTION_PREVIOUS in actions) && ProfileOrder.canCycle(profileId)
         useBuilder {
             it.clearActions()
+            if (blocking) {
+                it.addAction(
+                    broadcastAction(
+                        R.drawable.ic_notification_stop, service.getText(R.string.kill_switch_disable),
+                        Action.KILL_SWITCH_OFF, 6,
+                    )
+                )
+                return@useBuilder
+            }
             for (action in actions) when (action) {
                 ACTION_STOP -> it.addAction(
                     broadcastAction(R.drawable.ic_notification_stop, service.getText(R.string.stop), Action.CLOSE, 1)
@@ -244,6 +298,7 @@ class ServiceNotification(
         val on = intent.action == Intent.ACTION_SCREEN_ON
         screenOn.value = on
         listenPostSpeed = on
+        Mobile.setScreenOff(!on)
     }
 
 
@@ -268,11 +323,13 @@ class ServiceNotification(
             }
         }
 
+    // A late update after destroy() would post the notification again with no service behind it.
     private suspend fun update() = useBuilder {
-        NotificationManagerCompat.from(service as Service).notify(notificationId, it.build())
+        if (!closed) NotificationManagerCompat.from(service as Service).notify(notificationId, it.build())
     }
 
     fun destroy() {
+        closed = true
         listenPostSpeed = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             (service as Service).stopForeground(Service.STOP_FOREGROUND_REMOVE)
@@ -280,5 +337,6 @@ class ServiceNotification(
             (service as Service).stopForeground(true)
         }
         service.unregisterReceiver(this)
+        Mobile.setScreenOff(false)
     }
 }

@@ -180,82 +180,125 @@ internal object NoctwadeDialogs {
         )
     }
 
+    /**
+     * The group name in the same card as the appearance pickers: a caption, a rounded field that lights up in the
+     * accent colour, a short hint when it is empty, and Cancel next to a filled Save.
+     */
     fun groupName(host: Fragment, initial: String, save: (String) -> Unit) {
         val context = host.requireContext()
         fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
-        val container =
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(24), dp(8), dp(24), dp(8))
+        val accent = NoctwadeTheme.accent(context)
+        val card = AppearancePickers.compactCard(context)
+        card.addView(
+            android.widget.TextView(context).apply {
+                setText(R.string.nw_rename_group)
+                textSize = 19f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextColor(NoctwadeTheme.text(context))
             }
-        val field =
-            TextInputLayout(context).apply {
-                hint = context.getString(R.string.nw_group_name)
-                isHintAnimationEnabled = false
-                isExpandedHintEnabled = false
-                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
-                setBoxCornerRadii(
-                    dp(16).toFloat(),
-                    dp(16).toFloat(),
-                    dp(16).toFloat(),
-                    dp(16).toFloat(),
-                )
-                boxStrokeColor = io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.accent(context)
-                boxBackgroundColor = NoctwadeTheme.surface(context)
+        )
+        card.addView(
+            android.widget.TextView(context).apply {
+                setText(R.string.nw_group_name)
+                textSize = 13f
+                setTextColor(NoctwadeTheme.muted(context))
+                setPadding(dp(4), dp(14), 0, dp(6))
+            }
+        )
+        fun box(focused: Boolean) =
+            GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(androidx.core.graphics.ColorUtils.blendARGB(NoctwadeTheme.surface(context), accent, if (focused) .08f else .03f))
+                setStroke(dp(if (focused) 2 else 1), if (focused) accent else NoctwadeTheme.stroke(context))
             }
         val input =
-            TextInputEditText(field.context).apply {
+            android.widget.EditText(context).apply {
                 setSingleLine(true)
                 setText(initial)
                 selectAll()
-                background = null
-                setTextColor(io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.text(context))
                 textSize = 16f
-                setPadding(dp(16), dp(18), dp(16), dp(18))
+                setTextColor(NoctwadeTheme.text(context))
+                setHintTextColor(NoctwadeTheme.muted(context))
+                highlightColor = androidx.core.graphics.ColorUtils.setAlphaComponent(accent, 90)
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                background = box(true)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                setOnFocusChangeListener { _, has -> background = box(has) }
             }
-        field.addView(
-            input,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
+        card.addView(input, LinearLayout.LayoutParams(-1, -2))
+        val error =
+            android.widget.TextView(context).apply {
+                setText(R.string.nw_name_required)
+                textSize = 12f
+                setTextColor(0xFFE5484D.toInt())
+                setPadding(dp(4), dp(6), 0, 0)
+                visibility = View.GONE
+            }
+        card.addView(error)
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        fun submit() {
+            val name = input.text.toString().trim()
+            if (name.isEmpty()) {
+                error.visibility = View.VISIBLE
+                return
+            }
+            save(name)
+            dialog.dismiss()
+        }
+        input.setOnEditorActionListener { _, _, _ ->
+            submit()
+            true
+        }
+        input.addTextChangedListener(
+            object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (!s.isNullOrBlank()) error.visibility = View.GONE
+                }
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            }
         )
-        container.addView(field)
-        val dialog =
-            MaterialAlertDialogBuilder(context, R.style.ThemeOverlay_Noctwade_Dialog)
-                .setTitle(R.string.nw_rename_group)
-                .setView(container)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(android.R.string.ok, null)
-                .create()
-        input.requestFocus()
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(18), 0, dp(8))
+        }
+        row.addView(
+            android.widget.TextView(context).apply {
+                setText(android.R.string.cancel)
+                textSize = 15f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextColor(NoctwadeTheme.muted(context))
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { dialog.dismiss() }
+            }
+        )
+        row.addView(
+            android.widget.TextView(context).apply {
+                setText(R.string.nw_save)
+                textSize = 15f
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                setTextColor(if (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .55) 0xFF1B1530.toInt() else android.graphics.Color.WHITE)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(100).toFloat()
+                    setColor(accent)
+                }
+                setPadding(dp(22), dp(10), dp(22), dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { submit() }
+            },
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) },
+        )
+        card.addView(row)
+        dialog = AppearancePickers.showCard(context, card, 380)
         dialog.window?.apply {
             setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-            attributes =
-                attributes.apply {
-                    y = dp(if (context.resources.configuration.screenHeightDp < 500) 8 else 72)
-                }
-            setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-            )
-            setWindowAnimations(
-                if (NoctwadeMotion.enabled(context)) R.style.NwFixedDialogAnimation else 0
-            )
+            attributes = attributes.apply { y = dp(if (context.resources.configuration.screenHeightDp < 500) 8 else 72) }
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         }
-        dialog.setOnShowListener {
-            dialog
-                .getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener {
-                    val name = input.text.toString().trim()
-                    if (name.isEmpty()) field.error = context.getString(R.string.nw_name_required)
-                    else {
-                        save(name)
-                        dialog.dismiss()
-                    }
-                }
-        }
-        dialog.show()
+        input.requestFocus()
         val owner = host.viewLifecycleOwner
         val observer =
             object : DefaultLifecycleObserver {

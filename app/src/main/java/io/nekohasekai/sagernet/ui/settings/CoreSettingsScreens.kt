@@ -29,6 +29,7 @@ import io.nekohasekai.sagernet.ui.MainActivity
 import io.nekohasekai.sagernet.ui.profile.MuxBlock
 import io.nekohasekai.sagernet.ui.profile.XrayMuxBlock
 import io.nekohasekai.sagernet.ui.profile.keepUnlistedValue
+import io.nekohasekai.sagernet.ui.test.ServiceCheckSelector
 import io.nekohasekai.sagernet.validation.Empty
 import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.vtr
@@ -218,6 +219,7 @@ class TestingSettingsFragment : SettingsScreenFragment(R.xml.settings_testing) {
             simpleUrl.isEnabled = (newValue as String).toIntOrNull() == SpeedTestSettings.SIMPLE_DOWNLOAD
             true
         }
+        ServiceCheckSelector.bind(pref(ServiceCheckSelector.PREFERENCE_KEY))
     }
 
     /**
@@ -230,7 +232,7 @@ class TestingSettingsFragment : SettingsScreenFragment(R.xml.settings_testing) {
         fun problems(concurrency: String, timeout: String): List<String> = listOf(
             // The desktop allows 0, but the stored setting must be positive: the dialog would save 0 as 5.
             R.string.test_concurrency to Validation.int(concurrency, 1, 499, Empty.Required),
-            R.string.connection_test_timeout to SettingChecks.millis(timeout, 3000, zeroIsDefault = true),
+            R.string.connection_test_timeout to SettingChecks.millis(timeout, 5000, zeroIsDefault = true),
         ).filter { it.second.isNotEmpty() }.map { vtr(R.string.validation_form_issue, getString(it.first), it.second) }
 
         val save = urlTest.onPreferenceChangeListener
@@ -307,8 +309,7 @@ class CoreSettingsFragment : SettingsScreenFragment(R.xml.settings_core) {
         }
 
         reloadOn(
-            SettingsRegistry.XRAY_LOG_LEVEL.key, SettingsRegistry.ENABLE_STATS.key,
-            SettingsRegistry.DISABLE_TRAFFIC_STATS.key, SettingsRegistry.SKIP_CERT.key,
+            SettingsRegistry.XRAY_LOG_LEVEL.key, SettingsRegistry.ENABLE_STATS.key, SettingsRegistry.SKIP_CERT.key,
             SettingsRegistry.USE_MOZILLA_CERTS.key, SettingsRegistry.XRAY_USE_SYSTEM_CA.key,
             SettingsRegistry.NTP_OUTBOUND.key,
         )
@@ -340,6 +341,9 @@ class CoreSettingsFragment : SettingsScreenFragment(R.xml.settings_core) {
 
         enabled.setOnPreferenceChangeListener { _, newValue ->
             val on = newValue as Boolean
+            if (on && refusedByPorts(enabled, SettingsRegistry.CORE_BOX_CLASH_API.key to portValue().toString())) {
+                return@setOnPreferenceChangeListener false
+            }
             DataStore.coreBoxClashApi = if (on) portValue() else -portValue()
             sync(on)
             needReload()
@@ -355,7 +359,7 @@ class CoreSettingsFragment : SettingsScreenFragment(R.xml.settings_core) {
             needReload()
             true
         }
-        validation.bind(port.key, SettingChecks.listenPort(SettingChecks.Listener.CLASH_API)).gate()
+        validation.bind(port.key, SettingChecks.listenPort(SettingsRegistry.Listener.CLASH_API)).gate()
         // Empty listens on the loopback address, as the desktop's placeholder says.
         gateText(listen.key, Validation.Rules.host(Empty.Allowed))
         listen.summaryProvider = DefaultSummaryProvider(SettingsRegistry.LOOPBACK_ADDRESS)
@@ -370,7 +374,8 @@ class CoreSettingsFragment : SettingsScreenFragment(R.xml.settings_core) {
         val enabled = pref<SwitchPreference>(KEY_API_ENABLED)
         val port = pref<EditTextPreference>(KEY_API_PORT)
         val secret = pref<EditTextPreference>(SettingsRegistry.CORE_BOX_API_SECRET.key)
-        fun portValue() = abs(DataStore.coreBoxApiPort).takeIf { it > 0 } ?: abs(SettingsRegistry.CORE_BOX_API_PORT.default)
+        fun portValue() =
+            abs(DataStore.coreBoxApiPort).takeIf { it > 0 } ?: DataStore.userPortDefault(SettingsRegistry.CORE_BOX_API_PORT)
         fun sync(on: Boolean) {
             port.isEnabled = on
             secret.isEnabled = on
@@ -386,6 +391,9 @@ class CoreSettingsFragment : SettingsScreenFragment(R.xml.settings_core) {
 
         enabled.setOnPreferenceChangeListener { _, newValue ->
             val on = newValue as Boolean
+            if (on && refusedByPorts(enabled, SettingsRegistry.CORE_BOX_API_PORT.key to portValue().toString())) {
+                return@setOnPreferenceChangeListener false
+            }
             DataStore.coreBoxApiPort = if (on) portValue() else -portValue()
             sync(on)
             (activity as? MainActivity)?.refreshNavMenu(on)
@@ -402,7 +410,7 @@ class CoreSettingsFragment : SettingsScreenFragment(R.xml.settings_core) {
             needReload()
             true
         }
-        validation.bind(port.key, SettingChecks.listenPort(SettingChecks.Listener.BOX_API)).gate()
+        validation.bind(port.key, SettingChecks.listenPort(SettingsRegistry.Listener.BOX_API)).gate()
         secret.setOnPreferenceChangeListener { _, newValue ->
             val value = newValue?.toString()?.trim().orEmpty()
             // Reading an empty secret back generates and saves a new one.

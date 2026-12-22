@@ -14,8 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * URL latency tests (runUrlProbe, TestRunner.cpp:159-232): results stream as the core reports them, then a failed
- * OpenVPN/OpenConnect profile whose tunnel the core reports up is reported again as Connect OK.
+ * URL latency tests (runUrlProbe, TestRunner.cpp:320-418): results stream as the core reports them, then a failed
+ * OpenVPN/OpenConnect/IKEv2 profile whose tunnel the core reports up is reported again as Connect OK. A failure the core
+ * marks inconclusive (the default interface was gone or replaced while it ran) is [ProxyEntity.LATENCY_INCONCLUSIVE].
  */
 internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
 
@@ -70,7 +71,7 @@ internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
 
     /**
      * Emits every result; once they are in, a failed (not aborted) VPN profile whose tunnel is up is emitted again with
-     * the verdict (applyUrlResult's vpnConnected, TestRunner.cpp:127-142).
+     * the verdict (TestRunner.cpp:401-410), which wins over an inconclusive one.
      */
     private class Handler(
         private val profileOf: (String?) -> Long?,
@@ -80,12 +81,12 @@ internal class UrlTestRunner(session: TestSession) : LatencySweep(session) {
         // Results may land on another Go thread than the verdicts.
         private val failures = ConcurrentHashMap<String, ProbeResult>()
 
-        override fun onResult(tag: String?, latencyMs: Int, error: String?) = guarded {
+        override fun onResult(tag: String?, latencyMs: Int, error: String?, inconclusive: Boolean) = guarded {
             val id = profileOf(tag) ?: return@guarded
-            val result = ProbeResult(id, latency = latencyMs, error = error.orEmpty())
-            if (tag != null && result.error.isNotEmpty() && !ProxyEntity.isTestAborted(result.error)) {
-                failures[tag] = result
-            }
+            val message = error.orEmpty()
+            val failed = message.isNotEmpty() && !ProxyEntity.isTestAborted(message)
+            val result = ProbeResult(id, latency = latencyMs, error = message, inconclusive = failed && inconclusive)
+            if (tag != null && failed) failures[tag] = result
             emit(result)
         }
 

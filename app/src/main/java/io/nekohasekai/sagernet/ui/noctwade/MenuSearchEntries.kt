@@ -117,11 +117,6 @@ internal object MenuSearchEntries {
                 add("xray_log_level", R.string.xray_log_level, 0)
                 add("enable_stats", R.string.enable_stats, R.string.enable_stats_sum)
                 add(
-                    "disable_traffic_stats",
-                    R.string.disable_traffic_stats,
-                    R.string.disable_traffic_stats_sum,
-                )
-                add(
                     "coreClashApiEnabled",
                     R.string.enable_clash_api,
                     R.string.enable_clash_api_summary,
@@ -188,6 +183,7 @@ internal object MenuSearchEntries {
             screen(GENERAL_SETTINGS, R.string.settings_general) {
                 add(ServerListOrder.KEY, R.string.nw_server_order, 0)
                 add("serviceMode", R.string.service_mode, 0)
+                add("kill_switch", R.string.kill_switch, R.string.kill_switch_summary)
                 add("remember_enable", R.string.auto_connect, R.string.auto_connect_summary)
                 add("alwaysOnVpn", R.string.always_on_vpn, 0)
                 add("networkChangeResetConnections", R.string.network_change_reset_connections, 0)
@@ -277,7 +273,7 @@ internal object MenuSearchEntries {
                 add(
                     "sub_respect_server_interval",
                     R.string.sub_respect_server_interval_title,
-                    R.string.sub_respect_server_interval_tip,
+                    0,
                 )
                 add("sub_tls_version", R.string.sub_tls_version_title, 0)
                 add("sub_http_version", R.string.sub_http_version_title, 0)
@@ -285,7 +281,7 @@ internal object MenuSearchEntries {
                 add(
                     "sub_show_change_popup",
                     R.string.grp_sub_show_change_popup,
-                    R.string.grp_sub_show_change_popup_tip,
+                    0,
                 )
                 add("sub_send_hwid", R.string.grp_sub_send_hwid, 0)
                 add("sub_custom_hwid_params", R.string.grp_sub_custom_hwid_params, 0)
@@ -299,7 +295,7 @@ internal object MenuSearchEntries {
                 add("appTLSVersion", R.string.app_tls_version, 0)
             }
             screen(WARP_SETTINGS, R.string.settings_general) {
-                add("enable_warp", R.string.warp_enable, R.string.warp_enable_sum)
+                add("enable_warp", R.string.warp_enable, 0)
                 add("warp_mode", R.string.warp_mode, 0)
                 add("warp_ep", R.string.warp_endpoint, 0)
                 add("warp_private_key", R.string.warp_private_key, 0)
@@ -312,7 +308,7 @@ internal object MenuSearchEntries {
                 add("warp_masque_ifc_addrs", R.string.warp_interface_addresses, 0)
                 add("warp_masque_sni", R.string.sni, 0)
                 add("warp_masque_http_mode", R.string.warp_http_version, 0)
-                add("warpGenerate", R.string.warp_generate, R.string.warp_generate_sum)
+                add("warpGenerate", R.string.warp_generate, 0)
                 add("warp_api_hosts", R.string.warp_api_hosts, 0)
             }
             screen(XRAY_GEO_SETTINGS, R.string.settings_general) {

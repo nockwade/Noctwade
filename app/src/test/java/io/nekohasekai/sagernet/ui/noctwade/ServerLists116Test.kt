@@ -130,6 +130,13 @@ class ServerLists116Test {
         assertEquals("7 of 24", ui.groupCount.text.toString())
         assertEquals("Subscription", ui.groupName.text.toString())
         assertTrue(ui.groupCount.contentDescription.toString().contains("24"))
+        adapter.groupProgress(mapOf(1L to (3 to 7)))
+        adapter.onBindViewHolder(holder, 0)
+        assertEquals("3 / 7", ui.groupCount.text.toString())
+        assertEquals(a.getString(R.string.nw_group_testing, 3, 7), ui.groupCount.contentDescription)
+        adapter.groupProgress(emptyMap())
+        adapter.onBindViewHolder(holder, 0)
+        assertEquals("7 of 24", ui.groupCount.text.toString())
         assertFalse(group.expanded)
         assertTrue(
             MenuSearchIndex.entries().any {
@@ -137,5 +144,65 @@ class ServerLists116Test {
             }
         )
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun explicitChangeReportDoesNotEnableAutomaticPopups() {
+        val surfaces = io.nekohasekai.sagernet.group.SubscriptionRefresh.Surface.entries
+        assertEquals(listOf("Requested"), surfaces.filter { it.showChanges(false) }.map { it.name })
+        assertEquals(listOf("Diff", "Requested"), surfaces.filter { it.showChanges(true) }.map { it.name })
+    }
+
+    @Test
+    fun searchAndFavoritesNeverOverwritePersistentFolds() {
+        val first = ServerListState(org.robolectric.RuntimeEnvironment.getApplication())
+        first.toggle(16L, false)
+        val reopened = ServerListState(org.robolectric.RuntimeEnvironment.getApplication())
+        assertFalse(reopened.expanded(16L, false))
+        assertTrue(reopened.expanded(16L, true))
+        reopened.toggle(16L, true)
+        assertFalse(reopened.expanded(16L, true))
+        reopened.resetFilter()
+        assertTrue(reopened.expanded(16L, true))
+        assertFalse(reopened.expanded(16L, false))
+        first.toggle(33L, false)
+        reopened.toggle(16L, false)
+        first.reload()
+        assertTrue(first.expanded(16L, false))
+        assertFalse(first.expanded(33L, false))
+    }
+
+    @Test
+    fun favoritesAreFilteredByIdNotNameAndNeverIncludeLabels() {
+        val state = ServerListState(org.robolectric.RuntimeEnvironment.getApplication())
+        val a = row(1L, "Amsterdam", 11).copy(favorite = true, search = "nl amsterdam")
+        val b = a.copy(id = 2L, favorite = false)
+        val c = a.copy(id = 3L, label = true)
+        val d = a.copy(id = 4L, groupId = 2L, search = "de berlin")
+        val rows = listOf(a, b, c, d)
+        assertEquals(listOf(a, d), state.matches(rows, "", true))
+        assertEquals(listOf(a), state.matches(rows, "ams", true))
+        assertEquals(listOf(d), state.matches(rows, "ber", false))
+        assertTrue(state.matches(rows, "paris", true).isEmpty())
+    }
+
+    @Test
+    fun recycledRowShowsCorrectFavoriteAndClickTarget() {
+        val host = Robolectric.buildActivity(RoutingUiTest.Host::class.java).setup()
+        val a = host.get()
+        var clicked = 0L
+        val adapter = NoctwadeServersAdapter({}, { _, _ -> }, {}, {}, { _, _ -> }, {},
+            onFavorite = { clicked = it.id })
+        adapter.submitList(listOf(row(1L, "One", 15).copy(favorite = true), row(2L, "Two", 20)))
+        shadowOf(Looper.getMainLooper()).idle()
+        val holder = adapter.onCreateViewHolder(FrameLayout(a), adapter.getItemViewType(0))
+        adapter.onBindViewHolder(holder, 0)
+        val star = holder.itemView.findViewById<android.view.View>(R.id.server_favorite)
+        assertEquals(a.getString(R.string.nw_favorite_remove, "One"), star.contentDescription)
+        adapter.onBindViewHolder(holder, 1)
+        assertEquals(a.getString(R.string.nw_favorite_add, "Two"), star.contentDescription)
+        star.performClick()
+        assertEquals(2L, clicked)
+        host.pause().stop().destroy()
     }
 }

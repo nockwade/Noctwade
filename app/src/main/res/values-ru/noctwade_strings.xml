@@ -68,6 +68,7 @@
     <string name="nw_name_required">Введите название группы</string>
     <string name="nw_delete_group_confirm">Удалить «%1$s» и все серверы в группе? Активное подключение из этой группы будет остановлено.</string>
     <string name="nw_delete_server_confirm">Удалить «%1$s»? Если он подключён, соединение будет остановлено. При обновлении подписки сервер может появиться снова.</string>
+    <string name="nw_save">Сохранить</string>
     <string name="nw_group_name">Название группы</string>
     <string name="nw_personalization">Темы и персонализация</string>
     <string name="nw_language_notifications">Язык и уведомления</string>
@@ -135,4 +136,11 @@
     <string name="nw_ping_selected">Пинг выбранных</string>
     <string name="nw_select_all">Выбрать все</string>
     <string name="nw_select_cancel">Отменить выбор</string>
+    <string name="nw_favorites">Показать избранное</string>
+    <string name="nw_all_servers">Показать все серверы</string>
+    <string name="nw_favorite_add">Добавить %1$s в избранное</string>
+    <string name="nw_favorite_remove">Убрать %1$s из избранного</string>
+    <string name="nw_favorites_empty">В избранном пока пусто</string>
+    <string name="nw_favorites_hint">Нажмите звезду рядом с сервером, чтобы добавить его сюда.</string>
+    <string name="nw_refresh_changes">Обновить и показать изменения</string>
 </resources>

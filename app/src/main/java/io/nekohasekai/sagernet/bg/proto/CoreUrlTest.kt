@@ -4,6 +4,7 @@ import io.nekohasekai.sagernet.bg.CoreRuntime
 import io.nekohasekai.sagernet.bg.test.TestTags
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.ProxyEntity
+import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.completeWith
 import io.nekohasekai.sagernet.outbound.types.Chain
 import io.throneproj.mobile.Instance
@@ -17,7 +18,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The URL test through the running instance's `proxy` outbound (the stats bar's ISagerNetService.urlTest). With
- * [vpnExit] a failure whose tunnel is up is [ProxyEntity.LATENCY_CONNECT_ONLY] (url_test_current,
+ * [vpnExit] a failure whose tunnel is up is [ProxyEntity.LATENCY_CONNECT_ONLY]; else one the core marks inconclusive
+ * (the default interface was gone or replaced while it ran) is [ProxyEntity.LATENCY_INCONCLUSIVE] (url_test_current,
  * mainwindow_view.cpp:405-433).
  */
 suspend fun urlTestCurrent(instance: Instance, core: CoreConfig, url: String, timeoutMs: Int, vpnExit: Boolean): Int {
@@ -31,12 +33,18 @@ suspend fun urlTestCurrent(instance: Instance, core: CoreConfig, url: String, ti
     }
     val latency = AtomicInteger(-1)
     val failure = AtomicReference<String?>(null)
+    val networkDown = AtomicBoolean(false)
     val tunnelUp = AtomicBoolean(false)
     TestTags.holding(listOf(TestTags.ofCurrent(core.coreConfig), TestTags.CURRENT)) {
         suspendCancellableCoroutine<Unit> { continuation ->
             Mobile.startURLTest(instance, CoreRuntime.platform, request, object : URLTestHandler {
-                override fun onResult(tag: String?, latencyMs: Int, error: String?) {
-                    if (error.isNullOrEmpty()) latency.set(latencyMs) else failure.set(error)
+                override fun onResult(tag: String?, latencyMs: Int, error: String?, inconclusive: Boolean) {
+                    if (error.isNullOrEmpty()) {
+                        latency.set(latencyMs)
+                    } else {
+                        failure.set(error)
+                        networkDown.set(inconclusive)
+                    }
                 }
 
                 override fun onVPNStatus(tag: String?, connected: Boolean, state: String?, err: String?) {
@@ -50,14 +58,20 @@ suspend fun urlTestCurrent(instance: Instance, core: CoreConfig, url: String, ti
         }
     }
     val error = failure.get()
-    if (error != null && tunnelUp.get() && !ProxyEntity.isTestAborted(error)) return ProxyEntity.LATENCY_CONNECT_ONLY
+    if (error != null && !ProxyEntity.isTestAborted(error)) {
+        if (tunnelUp.get()) return ProxyEntity.LATENCY_CONNECT_ONLY
+        if (networkDown.get()) {
+            Logs.w("URL test error: $error")
+            return ProxyEntity.LATENCY_INCONCLUSIVE
+        }
+    }
     val result = latency.get()
     if (error != null || result < 0) throw IllegalStateException(error ?: "url test produced no result")
     return result
 }
 
 /**
- * vpn_exit_endpoint (mainwindow_view.cpp:360-371): [profile] leaves through an OpenVPN or OpenConnect endpoint, a
+ * vpn_exit_endpoint (mainwindow_view.cpp:360-371): [profile] leaves through an OpenVPN, OpenConnect or IKEv2 endpoint, a
  * chain through its last hop, so a failed test of its running instance asks for the tunnel verdict of `proxy`.
  */
 internal fun exitsThroughVpn(profile: ProxyEntity?): Boolean {

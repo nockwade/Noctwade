@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="FullBackupContent">
-    <!-- sager_net.db holds the profiles, routes and settings (configuration.db is gone since v12); its latest
-         commits may still be in the write-ahead log -->
+    <!-- Keep the profile database and WAL only for a direct device transfer. -->
     <cloud-backup>
-        <include
-            domain="database"
-            path="sager_net.db" />
-        <include
-            domain="database"
-            path="sager_net.db-wal" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+        <exclude domain="device_root" path="." />
+        <exclude domain="device_file" path="." />
+        <exclude domain="device_database" path="." />
+        <exclude domain="device_sharedpref" path="." />
     </cloud-backup>
     <device-transfer>
         <include

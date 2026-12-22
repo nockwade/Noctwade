@@ -5,18 +5,27 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.view.LayoutInflater
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.LinearLayout
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
+import androidx.preference.PreferenceDataStore
 import androidx.preference.SwitchPreference
+import com.google.android.material.checkbox.MaterialCheckBox
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.BootReceiver
 import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.ServiceNotification
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.SettingsRegistry
+import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.ktx.remove
 import io.nekohasekai.sagernet.ui.MainActivity
@@ -53,7 +62,10 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
             order = -10
         })
 
-        pref<Preference>(Key.SERVICE_MODE).setOnPreferenceChangeListener { _, _ ->
+        val serviceMode = pref<Preference>(Key.SERVICE_MODE)
+        serviceMode.setOnPreferenceChangeListener { _, newValue ->
+            // Proxy mode ignores disable_mixed_inbound, so the mixed inbound comes back on at its kept port.
+            if (refusedByPorts(serviceMode, Key.SERVICE_MODE to newValue.toString())) return@setOnPreferenceChangeListener false
             if (DataStore.serviceState.started) SagerNet.stopService()
             true
         }
@@ -67,10 +79,16 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
             pref<Preference>(Key.METERED_NETWORK).remove()
         }
         pref<SwitchPreference>(Key.HIDE_FROM_RECENT_APPS).setOnPreferenceChangeListener { _, newValue ->
-            (activity as? MainActivity)?.applyHideFromRecentApps(newValue as Boolean)
+            MainActivity.applyHideFromRecentApps(requireContext(), newValue as Boolean)
             true
         }
         reloadOn(Key.METERED_NETWORK, Key.ALLOW_BYPASS)
+        pref<SwitchPreference>(SettingsRegistry.KILL_SWITCH.key).setOnPreferenceChangeListener { _, newValue ->
+            if (newValue == false) SagerNet.killSwitchOff()
+            // It keeps the direct IPs of enable_tun_routing in the tun.
+            if (DataStore.enableTunRouting) needReload()
+            true
+        }
 
         alwaysOn = pref(KEY_ALWAYS_ON_VPN)
         alwaysOn.setOnPreferenceClickListener {
@@ -154,8 +172,7 @@ open class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_ap
             true
         }
         pref<SimpleMenuPreference>(Key.NIGHT_THEME).setOnPreferenceChangeListener { _, newTheme ->
-            Theme.currentNightMode = (newTheme as String).toInt()
-            Theme.applyNightTheme()
+            Theme.applyNightTheme((newTheme as String).toInt())
             true
         }
         // AMOLED black: recreate the host so the overlay is applied or removed
@@ -167,25 +184,15 @@ open class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_ap
             AppLocale.apply(newValue as String)
             true
         }
-        reloadOn(Key.SHOW_DIRECT_SPEED)
+        DataStore.configurationStore.registerChangeListener(notificationListener)
 
-        pref<MultiSelectListPreference>(Key.NOTIFICATION_ACTIONS).apply {
-            summaryProvider = Preference.SummaryProvider<MultiSelectListPreference> { p ->
+        pref<MultiSelectListPreference>(Key.NOTIFICATION_ACTIONS).summaryProvider =
+            Preference.SummaryProvider<MultiSelectListPreference> { p ->
                 val chosen = p.values
                 p.entryValues.indices.filter { p.entryValues[it].toString() in chosen }
                     .joinToString(", ") { p.entries[it] }
                     .ifEmpty { getString(androidx.preference.R.string.not_set) }
             }
-            setOnPreferenceChangeListener { _, newValue ->
-                if ((newValue as Set<*>).size > 3) {
-                    toast(R.string.notification_actions_too_many)
-                    false
-                } else {
-                    needReload()
-                    true
-                }
-            }
-        }
         notificationPermission = pref(KEY_NOTIFICATION_PERMISSION)
         notificationPermission.setOnPreferenceClickListener {
             openNotificationSettings()
@@ -194,6 +201,55 @@ open class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_ap
     }
 
     private lateinit var notificationPermission: Preference
+
+    // After the write, so the service reads the new value.
+    private val notificationListener = object : OnPreferenceDataStoreChangeListener {
+        override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
+            if (key in NOTIFICATION_KEYS && DataStore.serviceState.started) SagerNet.refreshNotification()
+        }
+    }
+
+    override fun onDestroy() {
+        DataStore.configurationStore.unregisterChangeListener(notificationListener)
+        super.onDestroy()
+    }
+
+    override fun onDisplayPreferenceDialog(preference: Preference) {
+        if (preference.key == Key.NOTIFICATION_ACTIONS) {
+            pickNotificationActions(preference as MultiSelectListPreference)
+        } else {
+            super.onDisplayPreferenceDialog(preference)
+        }
+    }
+
+    /** The template shows three buttons: once three are ticked the others are greyed out. */
+    private fun pickNotificationActions(preference: MultiSelectListPreference) {
+        val builder = MaterialAlertDialogBuilder(requireContext())
+        val view = LayoutInflater.from(builder.context).inflate(R.layout.layout_notification_actions, null)
+        val list = view.findViewById<LinearLayout>(R.id.actions)
+        val values = preference.entryValues.map { it.toString() }
+        val boxes = preference.entries.mapIndexed { i, entry ->
+            MaterialCheckBox(list.context).apply {
+                text = entry
+                isChecked = values[i] in preference.values
+                list.addView(this, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+        }
+        fun sync() {
+            val full = boxes.count { it.isChecked } >= ServiceNotification.MAX_ACTIONS
+            for (box in boxes) box.isEnabled = box.isChecked || !full
+        }
+        for (box in boxes) box.setOnCheckedChangeListener { _, _ -> sync() }
+        sync()
+        builder.setTitle(preference.title)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val chosen = values.filterIndexedTo(HashSet()) { i, _ -> boxes[i].isChecked }
+                if (preference.callChangeListener(chosen)) preference.values = chosen
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -239,5 +295,6 @@ open class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_ap
 
     private companion object {
         const val KEY_NOTIFICATION_PERMISSION = "notificationPermission"
+        val NOTIFICATION_KEYS = setOf(Key.NOTIFICATION_ACTIONS, Key.SHOW_DIRECT_SPEED, Key.SHOW_GROUP_IN_NOTIFICATION)
     }
 }

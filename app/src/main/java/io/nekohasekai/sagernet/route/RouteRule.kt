@@ -1,10 +1,13 @@
 package io.nekohasekai.sagernet.route
 
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.ProfileManager
+import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.RouteManager
 import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.QtStrings
+import io.nekohasekai.sagernet.outbound.config.ProfileGroup
 import io.nekohasekai.sagernet.outbound.config.ProfileProvider
 import io.nekohasekai.sagernet.outbound.config.TypeAccess
 import io.nekohasekai.sagernet.outbound.json.JsonArray
@@ -37,12 +40,22 @@ data class RuleIssue(
  */
 class RuleEnv(@JvmField val catalog: RuleSetCatalog? = null, @JvmField val profiles: ProfileProvider? = null) {
     companion object {
-        /** The stored profiles, each read once; the profile database allows main-thread reads. */
+        /** The stored profiles and their groups, each read once; the profile database allows main-thread reads. */
         @JvmStatic
-        fun storedProfiles(): ProfileProvider {
-            val cache = HashMap<Long, Outbound?>()
-            return ProfileProvider { id ->
-                if (cache.containsKey(id)) cache[id] else ProfileManager.getProfile(id)?.outbound.also { cache[id] = it }
+        fun storedProfiles(): ProfileProvider = object : ProfileProvider {
+            private val rows = HashMap<Long, ProxyEntity?>()
+            private val groups = HashMap<Long, ProfileGroup?>()
+
+            private fun row(id: Long): ProxyEntity? =
+                if (rows.containsKey(id)) rows[id] else ProfileManager.getProfile(id).also { rows[id] = it }
+
+            override fun get(id: Long): Outbound? = row(id)?.outbound
+
+            override fun groupOf(id: Long): ProfileGroup? {
+                val groupId = row(id)?.groupId ?: return null
+                if (groups.containsKey(groupId)) return groups[groupId]
+                return GroupRepo.get(groupId)?.let { ProfileGroup(it.landingProxyId, it.frontProxyId, it.displayName()) }
+                    .also { groups[groupId] = it }
             }
         }
 
@@ -64,6 +77,11 @@ class RouteRule {
     @JvmField var type: Int = RuleType.CUSTOM.id
     /** Kept in the profile but left out of the generated config. */
     @JvmField var disabled: Boolean = false
+    /**
+     * Came from the profile's remote source, so the next update replaces it (RouteRule.h). Local state, never shared;
+     * stored as the profile's `remote_rules`.
+     */
+    @JvmField var remote: Boolean = false
     @JvmField var ip_version: String = ""
     @JvmField var network: String = ""
     @JvmField var protocol: String = ""
@@ -116,6 +134,7 @@ class RouteRule {
         c.name = name
         c.type = type
         c.disabled = disabled
+        c.remote = remote
         for (f in STRING_FIELDS) f.set(c, f.get(this))
         for (f in LIST_FIELDS) f.set(c, ArrayList(f.get(this)))
         for (f in BOOL_FIELDS) f.set(c, f.get(this))
@@ -178,7 +197,7 @@ class RouteRule {
         putStrings(obj, "wifi_bssid", wifi_bssid)
         val ruleSets = JsonArray()
         for (entry in rule_set) {
-            val e = entry.trim()
+            val e = QtStrings.trimmed(entry)
             if (e.isNotEmpty()) ruleSets.add(if (forView) e else RuleSets.tagFor(e))
         }
         if (ruleSets.isNotEmpty()) obj["rule_set"] = ruleSets
@@ -258,8 +277,9 @@ class RouteRule {
         return logical
     }
 
-    /** Whether the match depends on the connection's app, which DNS rules and tun routes cannot follow. */
-    fun matchesByApp(): Boolean = !blank(package_name) || !blank(package_name_regex)
+    /** Whether the match depends on the connection's app or process, which DNS rules and tun routes cannot follow. */
+    fun matchesByApp(): Boolean = !blank(process_name) || !blank(process_path) || !blank(process_path_regex) ||
+        !blank(package_name) || !blank(package_name_regex)
 
     /** The conditions on the current network (type, metering, Wi-Fi) as rule keys; DNS rules take the same keys. */
     fun networkConditions(): JsonObject {
@@ -271,7 +291,12 @@ class RouteRule {
         return obj
     }
 
-    /** RouteRule::isEmpty (RouteRule.cpp:586-604), judged on the effective action. */
+    /**
+     * RouteRule::isEmpty (RouteRule.cpp:285-303) on the effective action, judged by match conditions where the desktop
+     * counts JSON keys: a route or bypass rule always carries its outbound, so the count never found one empty, and
+     * one without conditions would catch all traffic. Without conditions a route-options rule still applies its
+     * options to all traffic, so it is empty only when it has no options either.
+     */
     fun isEmpty(): Boolean {
         val t = RuleType.ofId(type)
         if (t != RuleType.CUSTOM) {
@@ -282,12 +307,16 @@ class RouteRule {
             }
             return blank(process_name) && blank(process_path)
         }
-        val size = toRuleJson(false).size
         return when (effectiveAction()) {
-            "route", "route-options", "hijack-dns" -> size <= 1
+            "route", "bypass", "hijack-dns" -> !hasMatchConditions()
+            "route-options" -> !hasMatchConditions() && !hasRouteOptions()
             else -> false
         }
     }
+
+    /** Whether a route-options rule sets anything the core takes; it refuses one without ("empty route option action"). */
+    private fun hasRouteOptions(): Boolean = override_address.isNotBlank() || QtStrings.toInt(override_port) > 0 ||
+        tls_fragment || tls_record_fragment || tls_spoof.isNotBlank()
 
     /**
      * The member names of the attributes that are not at their default (the desktop's is_attribute_at_default), in
@@ -428,10 +457,8 @@ class RouteRule {
             if (tls_fragment && tls_record_fragment) {
                 add(Severity.Error, "tls_record_fragment", vtr(R.string.validation_route_fragment_exclusive), "tls_fragment")
             }
-            val anyOption = override_address.isNotBlank() || QtStrings.toInt(override_port) > 0 || tls_fragment ||
-                tls_record_fragment || tls_spoof.isNotBlank()
             // Without conditions either, the rule is empty and dropped at save.
-            if (!anyOption && hasMatchConditions()) add(Severity.Error, "action", vtr(R.string.validation_route_options_empty))
+            if (!hasRouteOptions() && hasMatchConditions()) add(Severity.Error, "action", vtr(R.string.validation_route_options_empty))
         }
         if (applies("tls_fragment") && tls_fragment_fallback_delay.isNotBlank() && !tls_fragment) {
             add(Severity.Warning, "tls_fragment_fallback_delay", vtr(R.string.validation_route_fallback_delay_unused), "tls_fragment")
@@ -453,6 +480,24 @@ class RouteRule {
         if (type == RuleType.CUSTOM.id && (act == "route" || act == "bypass" || act == "reject") && !hasMatchConditions()) {
             add(Severity.Warning, "action", vtr(R.string.validation_route_matches_all))
         }
+        return out
+    }
+
+    /**
+     * RuleProblems (RouteEditorCommon.cpp), what the editors check: [validate], plus an error for an enabled custom
+     * rule that has no conditions yet ends the match (anything but sniff, resolve and route-options), while a disabled
+     * rule only warns.
+     */
+    @JvmOverloads
+    fun editorIssues(env: RuleEnv = RuleEnv()): List<RuleIssue> {
+        val catchAll = type == RuleType.CUSTOM.id && effectiveAction() !in NON_FINAL_ACTIONS && !hasMatchConditions()
+        val out = ArrayList<RuleIssue>()
+        for (issue in validate(env)) {
+            // The error below replaces validate's own catch-all warning.
+            if (catchAll && issue.attr == "action" && issue.severity == Severity.Warning && issue.related.isEmpty()) continue
+            out.add(if (disabled) issue.copy(severity = Severity.Warning) else issue)
+        }
+        if (catchAll && !disabled) out.add(0, RuleIssue(Severity.Error, "action", vtr(R.string.validation_route_catch_all)))
         return out
     }
 
@@ -502,6 +547,9 @@ class RouteRule {
 
         /** sing-box's network_type values (constant/network.go). */
         val NETWORK_TYPES = listOf("wifi", "cellular", "ethernet", "other")
+
+        /** The actions after which matching goes on with the next rule. */
+        private val NON_FINAL_ACTIONS = setOf("sniff", "resolve", "route-options")
 
         /** Rule JSON keys that configure the action rather than narrow the match. */
         private val ACTION_KEYS = setOf(
@@ -680,13 +728,22 @@ class RouteRule {
             if (profiles == null) return ""
             val ent = profiles.get(id) ?: return vtr(R.string.validation_route_outbound_missing)
             val name = ent.displayName()
+            if (ent.isXrayFullConfig()) {
+                val group = profiles.groupOf(id)
+                if (group != null && (group.landingProxyId > 0 || group.frontProxyId > 0)) {
+                    return vtr(R.string.validation_route_outbound_xray_full_config_group)
+                }
+                return ""
+            }
             if (unroutable(ent)) return vtr(R.string.validation_route_outbound_unroutable, name)
+            if (ent.type == "autoselector") return vtr(R.string.validation_route_outbound_selector)
             if (ent.type != "chain") return ""
             val hops = TypeAccess.chainHops(ent)
             if (hops.isEmpty()) return vtr(R.string.validation_route_outbound_chain_empty, name)
             for (hopId in hops) {
                 val hop = profiles.get(hopId)
                 if (hop == null || hop.type == "chain" || unroutable(hop)) return vtr(R.string.validation_route_outbound_chain_hop, name)
+                if (hop.type == "autoselector") return vtr(R.string.validation_route_outbound_chain_selector, name)
             }
             return ""
         }
@@ -732,7 +789,7 @@ class RouteRule {
         }
 
         /**
-         * A srslist name (or the adblock set, which the build also knows), or an http(s) URL naming an .srs file, the
+         * A srslist name (or the adblock set, which the build also knows), or an http(s) URL naming a .srs/.json file, the
          * only kind of download that can succeed. Without a catalog only what looks like a URL is judged.
          */
         private fun ruleSetProblem(value: String, catalog: RuleSetCatalog?): String {

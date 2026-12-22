@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.database
 
 import android.os.Parcelable
 import androidx.room.TypeConverter
+import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import kotlinx.parcelize.Parcelize
@@ -106,11 +107,15 @@ data class SubscriptionOptions(
     var urlTest: Boolean = false,
     var removeUnavailable: Boolean = false,
     var sortByLatency: Boolean = false,
-    /** Android-only (#53): name filters applied on every update; desktop's codec drops these keys. */
-    var nameInclude: String = "",
+    /** Case-insensitive regexes on the profile name, applied on every update; the exclusion wins. */
+    var nameFilter: String = "",
     var nameExclude: String = "",
-    /** Android-only: the subscription info card above the profiles; stored only when off. */
-    var showInfoCard: Boolean = true,
+    /** SubscriptionNameFilter.PROTOCOLS ids whose profiles every update drops; unknown ids are kept as they are. */
+    var typeExclude: List<String> = emptyList(),
+    /** Exit countries by IP test ("HK,JP" keeps, "!RU" drops), stored normalized; see CountryRules. */
+    var countryFilter: String = "",
+    /** The info card above the profiles, closed from its own button; not a filter, so never a refresh. */
+    var hideCard: Boolean = false,
 ) : Parcelable {
 
     fun toJson(): JsonObject {
@@ -132,11 +137,18 @@ data class SubscriptionOptions(
         if (urlTest) json["url_test"] = true
         if (removeUnavailable) json["remove_unavailable"] = true
         if (sortByLatency) json["sort_by_latency"] = true
-        if (nameInclude.isNotEmpty()) json["name_include"] = nameInclude
+        if (nameFilter.isNotEmpty()) json["name_filter"] = nameFilter
         if (nameExclude.isNotEmpty()) json["name_exclude"] = nameExclude
-        if (!showInfoCard) json["show_info_card"] = false
+        if (typeExclude.isNotEmpty()) json["type_exclude"] = JsonArray().also { a -> typeExclude.forEach { a.add(it) } }
+        if (countryFilter.isNotEmpty()) json["country_filter"] = countryFilter
+        if (hideCard) json["hide_card"] = true
         return json
     }
+
+    /** SubscriptionOptions::SameFilters: whether an update would keep the same profiles. */
+    fun sameFilters(other: SubscriptionOptions): Boolean =
+        nameFilter == other.nameFilter && nameExclude == other.nameExclude &&
+            typeExclude.toSet() == other.typeExclude.toSet() && countryFilter == other.countryFilter
 
     /** The column text: compact, keys sorted (QJsonDocument::toJson(Compact)). */
     fun toJsonString(): String = toJson().toCompact()
@@ -165,11 +177,23 @@ data class SubscriptionOptions(
                 urlTest = json.bool("url_test"),
                 removeUnavailable = json.bool("remove_unavailable"),
                 sortByLatency = json.bool("sort_by_latency"),
-                nameInclude = json.string("name_include"),
+                // name_include: what Android wrote before the desktop named the key.
+                nameFilter = if (json.contains("name_filter")) json.string("name_filter") else json.string("name_include"),
                 nameExclude = json.string("name_exclude"),
-                showInfoCard = !json.isBool("show_info_card") || json.bool("show_info_card"),
+                typeExclude = typeIds(json.array("type_exclude").strings()),
+                countryFilter = json.string("country_filter"),
+                // show_info_card: Android's own switch before the desktop added hide_card.
+                hideCard = json.bool("hide_card") || (json.isBool("show_info_card") && !json.bool("show_info_card")),
             )
         }
+
+        /**
+         * Trimmed, non-empty, first occurrence kept (Group.cpp FromJson). The retired juicity is dropped: excluding it
+         * means nothing, and keeping it would warn on every update.
+         */
+        @JvmStatic
+        fun typeIds(ids: Iterable<String>): List<String> =
+            ids.mapNotNullTo(LinkedHashSet()) { id -> id.trim().takeIf { it.isNotEmpty() && it != "juicity" } }.toList()
 
         /** QJsonValue::toInt(-1): null unless a whole number that fits an int. */
         private fun JsonObject.intOrNull(key: String): Int? = when (val v = this[key]) {

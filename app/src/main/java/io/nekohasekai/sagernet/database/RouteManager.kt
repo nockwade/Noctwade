@@ -1,9 +1,11 @@
 package io.nekohasekai.sagernet.database
 
 import androidx.room.InvalidationTracker
+import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
+import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.runOnIoDispatcher
-import io.nekohasekai.sagernet.route.RouteDns
 import io.nekohasekai.sagernet.route.RouteProfile
 import io.nekohasekai.sagernet.route.RuleSetCatalog
 import java.io.File
@@ -19,7 +21,7 @@ object RouteManager {
 
     private val dao get() = SagerDatabase.routeDao
 
-    /** Every profile in id order; an empty table is given the Default profile first. */
+    /** Every profile in the user's order; an empty table is given the Default profile first. */
     fun all(): List<RouteProfile> {
         val profiles = load()
         if (profiles.isNotEmpty()) return profiles
@@ -32,13 +34,17 @@ object RouteManager {
     })
 
     /**
-     * The profile named by current_route_id; a missing or raw one falls back to the first profile Android can use
-     * (a new Default one when only raw profiles exist) and fixes the setting.
+     * The profile named by current_route_id, else the first profile Android can use (a new Default one when only raw
+     * profiles exist). A missing profile moves the setting there. A raw one is replaced for this call only: the
+     * setting keeps the user's choice, which the desktop builds verbatim.
      */
-    fun current(): RouteProfile {
-        get(DataStore.currentRouteId)?.takeIf { !it.is_raw }?.let { return it }
+    fun current(): RouteProfile = currentOf(get(DataStore.currentRouteId))
+
+    /** [current] for [stored], the profile current_route_id names. */
+    private fun currentOf(stored: RouteProfile?): RouteProfile {
+        if (stored != null && !stored.is_raw) return stored
         val first = usable().firstOrNull() ?: RouteProfile.defaultProfile().also { save(it) }
-        DataStore.currentRouteId = first.id
+        if (stored == null) DataStore.currentRouteId = first.id
         return first
     }
 
@@ -49,7 +55,7 @@ object RouteManager {
 
     /**
      * ResolveRouteId (RunningProfiles.cpp): a group override naming a profile Android can use, else the global one.
-     * Raw profiles count as gone, like for [current].
+     * A raw profile is passed over, as in [current].
      */
     fun resolveRouteId(groupRouteId: Long): Long =
         if (isUsable(groupRouteId)) groupRouteId else globalRouteId()
@@ -57,18 +63,32 @@ object RouteManager {
     /** RouteIdFor: the routing profile a profile of group [gid] is built with. */
     fun routeIdFor(gid: Long): Long = resolveRouteId(groupRouteId(gid))
 
-    /** The profile [routeIdFor] names. */
-    fun routeFor(gid: Long): RouteProfile =
-        groupRouteId(gid).takeIf { it > 0L }?.let { get(it) }?.takeIf { !it.is_raw } ?: current()
+    /**
+     * The profile [routeIdFor] names. In :bg, where only a start asks (BoxInstance.buildConfig), a raw profile it
+     * stands in for is logged.
+     */
+    fun routeFor(gid: Long): RouteProfile {
+        val override = groupRouteId(gid).takeIf { it > 0L }?.let { get(it) }
+        if (override != null && !override.is_raw) return override
+        val global = get(DataStore.currentRouteId)
+        val route = currentOf(global)
+        val raw = override ?: global?.takeIf { it.is_raw }
+        if (raw != null && SagerNet.application.isBgProcess) {
+            Logs.w(app.getString(R.string.route_raw_fallback_log, nameOf(raw), nameOf(route)))
+        }
+        return route
+    }
+
+    private fun nameOf(p: RouteProfile): String = p.name.ifBlank { "#" + p.id }
 
     /** RunningRouteId: the routing profile the running config was built with; 0 when stopped or for a custom full config. */
     fun runningRouteId(): Long = if (DataStore.serviceState.started) DataStore.runningRouteId else 0L
 
     /**
-     * ActiveRouteId: the routing profile in effect, the running config's else the global one. For "which route
-     * applies"; the user's global choice stays current_route_id.
+     * ActiveRouteId: the routing profile in effect, the running config's else the global one ([current]'s stand-in
+     * for a raw choice). For "which route applies"; the user's global choice stays current_route_id.
      */
-    fun activeRouteId(): Long = runningRouteId().takeIf { it > 0L } ?: DataStore.currentRouteId
+    fun activeRouteId(): Long = runningRouteId().takeIf { it > 0L } ?: globalRouteId()
 
     /**
      * ConnectionModes.cpp:220-226: the group of the running profile when its own routing profile is the one running,
@@ -122,16 +142,23 @@ object RouteManager {
         }
     }
 
-    /** Inserts when [p] has no id (and assigns it), else upserts the row; the rules are replaced in list order. */
+    /**
+     * Inserts when [p] has no id (and assigns it), else upserts the row; the rules are replaced in list order. An
+     * update keeps the profile's place, an insert puts it last (RoutesRepo::Save).
+     */
     fun save(p: RouteProfile): Long {
         p.rules.forEach { it.normalizeActionOptions() }
         SagerDatabase.instance.runInTransaction {
             val entity = RouteProfileEntity.of(p)
-            if (p.id <= 0L) {
-                entity.id = 0L
-                p.id = dao.insertProfile(entity)
-            } else if (dao.updateProfile(entity) == 0) {
-                dao.insertProfile(entity)
+            val stored = if (p.id > 0L) dao.displayOrderOf(p.id) else null
+            if (stored != null) {
+                entity.displayOrder = stored
+                dao.updateProfile(entity)
+            } else {
+                if (p.id <= 0L) entity.id = 0L
+                entity.displayOrder = dao.nextDisplayOrder()
+                val id = dao.insertProfile(entity)
+                if (p.id <= 0L) p.id = id
             }
             dao.deleteRules(p.id)
             if (p.rules.isNotEmpty()) {
@@ -140,6 +167,22 @@ object RouteManager {
         }
         return p.id
     }
+
+    /**
+     * Saves [updated] only while the stored profile is still [original] (a profile as stored, e.g. from [get]); false
+     * when it was edited or deleted meanwhile, so that change wins.
+     */
+    fun saveIfUnchanged(original: RouteProfile, updated: RouteProfile): Boolean =
+        SagerDatabase.instance.runInTransaction(Callable {
+            val stored = get(original.id) ?: return@Callable false
+            if (storedForm(stored) != storedForm(original)) return@Callable false
+            save(updated)
+            true
+        })
+
+    /** The rows [save] writes for [p], to compare two profiles as stored. */
+    private fun storedForm(p: RouteProfile): Pair<RouteProfileEntity, List<RouteRuleEntity>> =
+        RouteProfileEntity.of(p) to p.rules.mapIndexed { index, rule -> RouteRuleEntity.of(p.id, index, rule) }
 
     /**
      * Refuses to delete the last profile; deleting the current one makes the first remaining profile current. Groups
@@ -163,6 +206,21 @@ object RouteManager {
             if (dao.count() == 0L) save(RouteProfile.defaultProfile())
         }
     }
+
+    /**
+     * RoutesRepo::SetRouteProfilesOrder: [ids] first (unknown ones skipped), every other profile after them in its
+     * current order; false when the order stays the same.
+     */
+    fun setOrder(ids: List<Long>): Boolean = SagerDatabase.instance.runInTransaction(Callable {
+        val current = dao.allIds()
+        val known = current.toHashSet()
+        val order = LinkedHashSet<Long>()
+        for (id in ids) if (id in known) order.add(id)
+        order.addAll(current)
+        if (order.toList() == current) return@Callable false
+        order.forEachIndexed { position, id -> dao.setDisplayOrder(id, position.toLong()) }
+        true
+    })
 
     /**
      * [l] runs on a background thread after any change to the route tables, including changes made by the

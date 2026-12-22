@@ -2,16 +2,48 @@ package io.nekohasekai.sagernet.outbound.config
 
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.ktx.Logs
+import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.vtr
 import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.json.jsonObjectOf
 import io.nekohasekai.sagernet.outbound.link.Hosts
+import java.security.MessageDigest
 
 /** directDomainResolver (generate.cpp:788-790). */
 internal fun directDomainResolver(ctx: BuildContext): JsonObject =
     jsonObjectOf("server" to Tags.DNS_DIRECT, "strategy" to ctx.directDomainStrategy())
+
+/** echResolverTag (generate_dns.cpp): named after the resolver, not numbered, so hops of chains built apart that share one name one server. */
+internal fun echResolverTag(resolver: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(resolver.toByteArray(Charsets.UTF_8))
+    val hex = digest.take(4).joinToString("") { Integer.toHexString((it.toInt() and 0xff) or 0x100).substring(1) }
+    return "${Tags.DNS_ECH_PREFIX}-$hex"
+}
+
+/** customDnsObject (generate_dns.cpp): the user's DNS object stands in for the whole section, so none of the servers hops name exist (run builds only). */
+internal fun customDnsObject(ctx: BuildContext, state: BuildState): Boolean = !state.forTest && !ctx.routeOwnsDns && ctx.useDnsObject
+
+/** echResolverServer (generate_dns.cpp). */
+internal fun echResolverServer(tag: String, resolver: String, forTest: Boolean): JsonObject =
+    DnsServers.buildDnsObj(resolver, forTest).also {
+        it["tag"] = tag
+        it["domain_resolver"] = Tags.DNS_LOCAL
+    }
+
+/** addEchResolverServers (generate_dns.cpp): for a DNS section written before the chains, the dns-ech servers it lacks. */
+internal fun addEchResolverServers(state: BuildState) {
+    if (state.echResolvers.isEmpty() || !state.coreConfig.contains("dns")) return
+    val dns = state.coreConfig.obj("dns")
+    val servers = dns.array("servers")
+    val present = servers.mapTo(HashSet<String>()) { (it as? JsonObject)?.string("tag").orEmpty() }
+    for ((tag, resolver) in state.echResolvers) {
+        if (tag !in present) servers.add(echResolverServer(tag, resolver, state.forTest))
+    }
+    dns["servers"] = servers
+    state.coreConfig["dns"] = dns
+}
 
 /** DnsAddress (generate.h): [port] 0 means the type's default; [iface] is empty for dhcp://auto. */
 class DnsAddress(
@@ -147,6 +179,31 @@ object DnsServers {
     }
 
     /**
+     * SplitDnsAddresses (generate.cpp): a DNS setting holds one or more comma-separated addresses, each parsed by
+     * [parseDnsAddress]; several are raced and the first definitive answer wins. Trimmed, without empties or repeats.
+     */
+    @JvmStatic
+    fun splitDnsAddresses(text: String): List<String> = Validation.items(text, Validation.Split.Comma).distinct()
+
+    /** DnsAddressListProblem: "" when every address parses, else why, naming the bad address when there are several. */
+    @JvmStatic
+    fun dnsAddressListProblem(text: String): String {
+        val addresses = splitDnsAddresses(text)
+        if (addresses.isEmpty()) return vtr(R.string.validation_dns_empty)
+        for ((i, address) in addresses.withIndex()) {
+            val parsed = parseDnsAddress(address)
+            if (parsed.address != null) continue
+            if (addresses.size == 1) return parsed.why
+            return vtr(R.string.validation_dns_server_item, (i + 1).toString(), address, parsed.why)
+        }
+        return ""
+    }
+
+    /** NormalizeDnsAddressList: the list as stored, "a, b". */
+    @JvmStatic
+    fun normalizeDnsAddressList(text: String): String = splitDnsAddresses(text).joinToString(", ")
+
+    /**
      * buildDnsObj (generate.cpp): the parsed address, or for one [parseDnsAddress] refuses the pre-ParseDnsAddress
      * split (so a saved value builds as it always did), logged by real builds only ([forTest] repeats per batch).
      * The `underlying` variant only exists for tun + systemd-resolved on Linux, never on Android.
@@ -225,13 +282,6 @@ object DnsServers {
         if (port != -1) res["server_port"] = port
         if (path.isNotEmpty()) res["path"] = path
         return res
-    }
-
-    /** usableEchResolver (generate.cpp): a resolver [parseDnsAddress] refuses, or a dhcp one, falls back to dns-direct like an unset one. */
-    @JvmStatic
-    fun usableEchResolver(resolver: String): Boolean {
-        val parsed = parseDnsAddress(resolver).address ?: return false
-        return parsed.type != "dhcp"
     }
 
     private val KNOWN_DOH = mapOf(

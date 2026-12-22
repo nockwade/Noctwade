@@ -1,7 +1,9 @@
 package io.nekohasekai.sagernet.bg.proto
 
 import io.nekohasekai.sagernet.bg.AbstractInstance
+import io.nekohasekai.sagernet.bg.BundledRuleSets
 import io.nekohasekai.sagernet.bg.CoreRuntime
+import io.nekohasekai.sagernet.bg.RunningRouteRules
 import io.nekohasekai.sagernet.bg.SingBoxDashboard
 import io.nekohasekai.sagernet.bg.XrayGeoAssets
 import io.nekohasekai.sagernet.database.DataStore
@@ -68,7 +70,8 @@ abstract class BoxInstance(
         if (isCustomFullConfig()) deferRuleSets = false
         val route = RouteManager.routeFor(profile.groupId)
         routeId = if (isCustomFullConfig()) 0L else route.id
-        config = CoreConfigs.buildMain(profile, deferRuleSets, ports, route)
+        val bundled = if (isCustomFullConfig()) emptySet() else BundledRuleSets.install()
+        config = CoreConfigs.buildMain(profile, deferRuleSets, ports, route, bundled)
     }
 
     protected open suspend fun loadConfig() {
@@ -128,7 +131,7 @@ abstract class BoxInstance(
             }
             throw error
         }
-        CoreRuntime.attachRunning(box, profile.id)
+        CoreRuntime.attachRunning(box, profile.id, RunningRouteRules(config.routeRuleOrigins, config.outboundNames, routeId))
         if (deferRuleSets) DeferredRuleSets.afterStart(box, config.coreConfig)
     }
 

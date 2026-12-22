@@ -102,7 +102,7 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
     init {
         isClickable = true
         isFocusable = true
-        NoctwadeMotion.press(this)
+        // No shrink on press: the halo is also turned by hand, and a button that dips under the finger felt loose.
     }
 
     fun setEffectsVisible(visible: Boolean) {

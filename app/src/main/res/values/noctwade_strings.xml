@@ -69,6 +69,7 @@
     <string name="nw_name_required">Enter a group name</string>
     <string name="nw_delete_group_confirm">Delete “%1$s” and all its servers? An active connection in this group will stop.</string>
     <string name="nw_delete_server_confirm">Delete “%1$s”? If it is connected, the connection will stop. Refreshing its subscription may restore it.</string>
+    <string name="nw_save">Save</string>
     <string name="nw_group_name">Group name</string>
     <string name="nw_personalization">Themes and personalization</string>
     <string name="nw_language_notifications">Language and notifications</string>
@@ -138,4 +139,11 @@
     <string name="nw_ping_selected">Ping selected</string>
     <string name="nw_select_all">Select all</string>
     <string name="nw_select_cancel">Cancel selection</string>
+    <string name="nw_favorites">Show favorites</string>
+    <string name="nw_all_servers">Show all servers</string>
+    <string name="nw_favorite_add">Add %1$s to favorites</string>
+    <string name="nw_favorite_remove">Remove %1$s from favorites</string>
+    <string name="nw_favorites_empty">No favorites yet</string>
+    <string name="nw_favorites_hint">Tap the star next to a server to keep it here.</string>
+    <string name="nw_refresh_changes">Update and show changes</string>
 </resources>

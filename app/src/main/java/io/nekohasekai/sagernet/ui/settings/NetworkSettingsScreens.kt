@@ -18,7 +18,7 @@ import io.nekohasekai.sagernet.group.RemoteRouteUpdater
 import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.ui.AppManagerActivity
 import io.nekohasekai.sagernet.ui.GroupSettingsActivity
-import io.nekohasekai.sagernet.ui.MainActivity
+import io.nekohasekai.sagernet.ui.iplist.IpListsActivity
 import io.nekohasekai.sagernet.ui.route.RouteQuickSwitch
 import io.nekohasekai.sagernet.validation.Empty
 import io.nekohasekai.sagernet.validation.Family
@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.ui.EditConfigPreference
 import moe.matsuri.nb4a.ui.MTUPreference
-import moe.matsuri.nb4a.ui.SimpleMenuPreference
 import kotlin.math.abs
 
 /**
@@ -55,10 +54,10 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
         val dnsInPort = pref<EditTextPreference>(SettingsRegistry.CORE_DNS_IN_PORT.key)
 
         // The four local listeners need distinct ports; the Clash and sing-box API ports are on the Core screen.
-        gateText(port.key, SettingChecks.listenPort(SettingChecks.Listener.MIXED), invalid = R.string.invalid_port, valid = SettingValidators::isPort)
+        gateText(port.key, SettingChecks.listenPort(SettingsRegistry.Listener.MIXED), invalid = R.string.invalid_port, valid = SettingValidators::isPort)
         port.setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
         // dialog_basic_settings.cpp:255-256.
-        gateText(dnsInPort.key, SettingChecks.listenPort(SettingChecks.Listener.DNS), invalid = R.string.invalid_port, valid = SettingValidators::isPort)
+        gateText(dnsInPort.key, SettingChecks.listenPort(SettingsRegistry.Listener.DNS_IN), invalid = R.string.invalid_port, valid = SettingValidators::isPort)
         dnsInPort.setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
         // The address itself has no field: the LAN switch writes it, so a restored one that is not an IP marks the switch.
         validation.bind(KEY_ALLOW_LAN) {
@@ -104,8 +103,12 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
             updateHttpProxyState()
         }
         updateMixedState(mixedDisabled)
-        pref<SwitchPreference>(SettingsRegistry.DISABLE_MIXED_INBOUND.key).setOnPreferenceChangeListener { _, newValue ->
+        val disableMixed = pref<SwitchPreference>(SettingsRegistry.DISABLE_MIXED_INBOUND.key)
+        disableMixed.setOnPreferenceChangeListener { _, newValue ->
             val disabled = newValue as Boolean
+            if (!disabled && refusedByPorts(disableMixed, SettingsRegistry.DISABLE_MIXED_INBOUND.key to "false")) {
+                return@setOnPreferenceChangeListener false
+            }
             if (disabled && DataStore.serviceMode == Key.MODE_PROXY) {
                 Toast.makeText(
                     requireContext(),
@@ -134,7 +137,15 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
             appendHttpProxy.isVisible = false
             httpProxyBypass.isVisible = false
         }
-        reloadOn(randomPort.key, user.key, pass.key, httpProxyBypass.key)
+        randomPort.setOnPreferenceChangeListener { _, newValue ->
+            // Off again, the mixed inbound comes back on its fixed port.
+            if (newValue == false && refusedByPorts(randomPort, SettingsRegistry.RANDOM_INBOUND_PORT.key to "false")) {
+                return@setOnPreferenceChangeListener false
+            }
+            needReload()
+            true
+        }
+        reloadOn(user.key, pass.key, httpProxyBypass.key)
     }
 
     private companion object {
@@ -221,14 +232,14 @@ class TunSettingsFragment : SettingsScreenFragment(R.xml.settings_tun) {
 }
 
 /**
- * Routing Settings › Common (domain strategies, rule-set mirror), AdBlock and the remote route profile auto update;
- * the route profiles themselves live on the Route screen.
+ * Routing Settings › Common (domain strategies, rule-set mirror), AdBlock, the remote route profile auto update, the
+ * IP lists and Xray geo assets; the route profiles themselves live on the Routing screen.
  */
 class RoutingSettingsFragment : SettingsScreenFragment(R.xml.settings_routing) {
 
     override fun bind() {
-        pref<Preference>(KEY_ROUTE_PROFILES).setOnPreferenceClickListener {
-            (activity as? MainActivity)?.displayFragmentWithId(R.id.nav_route)
+        pref<Preference>(KEY_IP_LISTS).setOnPreferenceClickListener {
+            startActivity(Intent(requireContext(), IpListsActivity::class.java))
             true
         }
         pref<Preference>(KEY_CURRENT_ROUTE).setOnPreferenceClickListener {
@@ -240,13 +251,6 @@ class RoutingSettingsFragment : SettingsScreenFragment(R.xml.settings_routing) {
             SettingsRegistry.OUTBOUND_DOMAIN_STRATEGY.key, SettingsRegistry.DOMAIN_STRATEGY.key,
             SettingsRegistry.RULESET_MIRROR.key, SettingsRegistry.ADBLOCK_ENABLE.key,
         )
-        for ((key, note) in listOf(
-            SettingsRegistry.OUTBOUND_DOMAIN_STRATEGY.key to R.string.outbound_domain_strategy_sum,
-            SettingsRegistry.DOMAIN_STRATEGY.key to R.string.resolve_domain_strategy_sum,
-        )) {
-            pref<SimpleMenuPreference>(key).summaryProvider =
-                Preference.SummaryProvider<SimpleMenuPreference> { "${it.entry}\n${getString(note)}" }
-        }
 
         val enabled = pref<SwitchPreference>(KEY_AUTO_UPDATE)
         val interval = pref<EditTextPreference>(KEY_AUTO_UPDATE_INTERVAL)
@@ -291,7 +295,7 @@ class RoutingSettingsFragment : SettingsScreenFragment(R.xml.settings_routing) {
     private companion object {
         const val KEY_AUTO_UPDATE = "routeAutoUpdateEnabled"
         const val KEY_AUTO_UPDATE_INTERVAL = "routeAutoUpdateInterval"
-        const val KEY_ROUTE_PROFILES = "routeProfiles"
+        const val KEY_IP_LISTS = "routeIpLists"
         const val KEY_CURRENT_ROUTE = "currentRouteProfile"
     }
 }

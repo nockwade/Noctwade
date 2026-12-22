@@ -18,7 +18,8 @@ class Themes117Test {
     fun presetsAndSwatchesAreConsistent() {
         assertEquals(12, NoctwadeTheme.palettes.size)
         assertEquals(NoctwadeTheme.keys.size, NoctwadeTheme.keys.toSet().size)
-        assertEquals(Swatches.HUES * Swatches.TONES, Swatches.colors.size)
+        assertEquals(Swatches.HUES * Swatches.TONES, Swatches.READY)
+        assertTrue("the fine grid for the full picker", Swatches.colors.size > Swatches.READY * 10)
         for (list in listOf(Swatches.light, Swatches.dark, Swatches.secondLight, Swatches.secondDark))
             assertEquals(Swatches.colors.size, list.size)
         for (p in NoctwadeTheme.presets) {

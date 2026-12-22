@@ -40,10 +40,13 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.test.TestSpec
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.GroupSort
 import io.nekohasekai.sagernet.database.GroupSortAction
 import io.nekohasekai.sagernet.database.GroupSortMethod
 import io.nekohasekai.sagernet.database.ProfileManager
+import io.nekohasekai.sagernet.database.ProxyEntity
+import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.TestBy
 import io.nekohasekai.sagernet.ui.profiles.GroupFields
 import io.nekohasekai.sagernet.ktx.confirmAction
@@ -78,6 +81,12 @@ class TestPanelController(
 
     /** Selects a profile like a tap in the list; by default the panel selects it and reloads a running service. */
     var onSelectProfile: ((profileId: Long) -> Unit)? = null
+
+    /** Brings a profile the panel just selected into view in the list, like the desktop summary's fastest link. */
+    var onShowProfile: ((profileId: Long) -> Unit)? = null
+
+    /** Called with the group and its fastest profile once a sort from the panel has been written. */
+    var onSorted: ((groupId: Long, profileId: Long) -> Unit)? = null
 
     /** Called when the panel starts to appear, and when it has gone (after sliding out). */
     var onVisibilityChanged: ((visible: Boolean) -> Unit)? = null
@@ -158,13 +167,33 @@ class TestPanelController(
     private val errorColor = TestFormat.themeColor(context, R.attr.colorError, FAILED_COLOR)
 
     @ColorInt
-    private val okColor = TestFormat.latencyColor(1)
+    private val panelColor = TestFormat.themeColor(context, R.attr.cardElevatedSurfaceColor, Color.WHITE)
+
+    /** Latency colours on the panel card: for text, and for bars, swatches and the status icon. */
+    private val latencyText = LatencyColors.text(context, panelColor)
+    private val latencyGraphic = LatencyColors.graphic(context, panelColor)
+
+    @ColorInt
+    private val okColor = latencyGraphic.success
 
     @ColorInt
     private val uploadColor = companionColor(accent)
 
     @ColorInt
     private val trackColor = ColorUtils.setAlphaComponent(textPrimary, 0x1F)
+
+    /** The desktop data view's faint tone: text at about a third of its alpha. */
+    @ColorInt
+    private val skippedColor =
+        ColorUtils.setAlphaComponent(textPrimary, (Color.alpha(textPrimary) * 0.35f).roundToInt())
+
+    // DataViewGenerator::testBar: a URL test splits the passed share by the profile list's latency bands, then the VPN
+    // profiles that only connect; failed and skipped (aborted) follow in every kind.
+    private val urlBarColors = intArrayOf(
+        latencyGraphic.success, latencyGraphic.warning, latencyGraphic.danger, latencyGraphic.info,
+        latencyGraphic.muted, skippedColor,
+    )
+    private val verdictBarColors = intArrayOf(latencyGraphic.success, latencyGraphic.muted, skippedColor)
 
     private val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
     private var rendered: TestUiState? = null
@@ -279,17 +308,16 @@ class TestPanelController(
         if (!side || !rtl) shape.setTopLeftCorner(CornerFamily.ROUNDED, radius)
         if (!side || rtl) shape.setTopRightCorner(CornerFamily.ROUNDED, radius)
         root.shapeAppearanceModel = shape.build()
-        progress.okColor = okColor
-        progress.failedColor = FAILED_COLOR
         progress.testingColor = ColorUtils.setAlphaComponent(accent, 0x73)
         progress.trackColor = trackColor
+        histogram.colors = latencyGraphic
         histogram.labelColor = textSecondary
         histogram.axisColor = trackColor
         chart.downloadColor = accent
         chart.uploadColor = uploadColor
         chart.gridColor = trackColor
         chart.labelColor = textSecondary
-        okCount.setTextColor(okColor)
+        okCount.setTextColor(latencyText.success)
         failedCount.setTextColor(FAILED_COLOR)
         latencyTitle.setTextColor(accent)
         countryTitle.setTextColor(accent)
@@ -439,6 +467,7 @@ class TestPanelController(
                 when (s.kind) {
                     TestSpec.KIND_IP -> R.drawable.ic_test_ip_24
                     TestSpec.KIND_SPEED -> R.drawable.ic_test_speed_24
+                    TestSpec.KIND_SERVICE -> R.drawable.ic_baseline_check_circle_24
                     else -> R.drawable.ic_test_latency_24
                 }
             )
@@ -453,7 +482,12 @@ class TestPanelController(
             iconTint = tint
             ImageViewCompat.setImageTintList(icon, ColorStateList.valueOf(tint))
         }
-        val kind = TestFormat.kindLabel(context, s.kind)
+        val step = TestFormat.kindLabel(context, s.kind)
+        val kind = if (s.compound && s.kind != TestSpec.KIND_COMPOUND) {
+            context.getString(R.string.compound_test_step, step)
+        } else {
+            step
+        }
         title.setTextIfChanged(
             if (s.scopeLabel.isEmpty()) kind else context.getString(R.string.test_panel_title, kind, s.scopeLabel)
         )
@@ -490,7 +524,7 @@ class TestPanelController(
 
     private fun renderLive(s: TestUiState) {
         val live = s.speed
-        val show = !expanded && s.running && s.kind == TestSpec.KIND_SPEED && !s.countryMode && live != null
+        val show = !expanded && s.running && s.kind == TestSpec.KIND_SPEED && live != null
         liveLine.isVisible = show
         if (!show || live == null) return
         val detail = if (live.dlBps <= 0 && live.ulBps <= 0) {
@@ -503,11 +537,25 @@ class TestPanelController(
     }
 
     private fun renderProgress(s: TestUiState) {
+        val bands = if (s.kind == TestSpec.KIND_URL) s.histogram.bandCounts() else null
         progress.setCounts(
-            s.ok, s.failed, if (s.running) s.testing else 0, s.total, s.running && s.total == 0, s.testingProgress,
+            if (bands == null) {
+                intArrayOf(s.ok, s.failed, s.aborted)
+            } else {
+                intArrayOf(bands[0], bands[1], bands[2], s.histogram.connectOnly, s.failed, s.aborted)
+            },
+            if (bands == null) verdictBarColors else urlBarColors,
+            if (s.running) s.testing else 0, s.total, s.running && s.total == 0, s.testingProgress,
         )
         progress.contentDescription =
             context.getString(R.string.test_panel_progress_description, s.done, s.total, s.ok, s.failed)
+        // the desktop bar's band tooltip
+        ViewCompat.setStateDescription(
+            progress,
+            if (bands == null || s.done == 0) null else context.getString(
+                R.string.test_panel_histogram_description, bands[0], bands[1], bands[2], s.failed
+            ),
+        )
     }
 
     private fun renderActions(s: TestUiState) {
@@ -522,16 +570,18 @@ class TestPanelController(
                 )
             )
         }
-        sortAction.isVisible = canAct && s.groupId > 0 && s.ok > 0 && s.kind != TestSpec.KIND_IP
+        // IP and service results neither sort the group nor make a profile unavailable
+        val latencyKind = s.kind == TestSpec.KIND_URL || s.kind == TestSpec.KIND_SPEED
+        sortAction.isVisible = canAct && s.groupId > 0 && s.ok > 0 && latencyKind
         if (sortAction.isVisible) {
             sortAction.setTextIfChanged(
                 context.getString(
-                    if (s.kind == TestSpec.KIND_SPEED && !s.countryMode) R.string.test_panel_action_sort_speed
+                    if (s.kind == TestSpec.KIND_SPEED) R.string.test_panel_action_sort_speed
                     else R.string.test_panel_action_sort_latency
                 )
             )
         }
-        val removable = if (canAct && s.kind != TestSpec.KIND_IP) removableIds(s).size else 0
+        val removable = if (canAct && latencyKind) removableIds(s).size else 0
         removeAction.isVisible = removable > 0
         if (removable > 0) removeAction.setTextIfChanged(context.getString(R.string.test_panel_action_remove, removable))
         stopOtherAction.isVisible = s.finished && s.failure == TestFailure.BUSY
@@ -548,12 +598,12 @@ class TestPanelController(
         pendingLabel.setTextIfChanged(
             context.getString(if (s.running) R.string.test_panel_pending else R.string.test_panel_skipped)
         )
-        val speed = s.kind == TestSpec.KIND_SPEED && !s.countryMode
+        val speed = s.kind == TestSpec.KIND_SPEED
 
         latencySection.isVisible = s.kind == TestSpec.KIND_URL && !s.testCurrent
         if (latencySection.isVisible) renderHistogram(s)
 
-        countrySection.isVisible = (s.kind == TestSpec.KIND_IP || s.countryMode) && s.countries.isNotEmpty()
+        countrySection.isVisible = s.kind == TestSpec.KIND_IP && s.countries.isNotEmpty()
         if (countrySection.isVisible) renderCountries(s)
 
         speedSection.isVisible = speed && s.running && s.speed != null
@@ -577,12 +627,12 @@ class TestPanelController(
             text.setSpan(ForegroundColorSpan(color), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             text.append(' ').append(label).append(' ').append(count.toString())
         }
-        item(TestFormat.latencyColor(1), context.getString(R.string.test_panel_band_fast), bands[0])
-        item(TestFormat.latencyColor(101), context.getString(R.string.test_panel_band_medium), bands[1])
-        item(TestFormat.latencyColor(301), context.getString(R.string.test_panel_band_slow), bands[2])
-        item(TestFormat.latencyColor(-1), context.getString(R.string.test_panel_failed), data.failed)
+        item(latencyGraphic.success, context.getString(R.string.test_panel_band_fast), bands[0])
+        item(latencyGraphic.warning, context.getString(R.string.test_panel_band_medium), bands[1])
+        item(latencyGraphic.danger, context.getString(R.string.test_panel_band_slow), bands[2])
+        item(latencyGraphic.muted, context.getString(R.string.test_panel_failed), data.failed)
         if (data.connectOnly > 0) {
-            item(TestFormat.latencyColor(-2), context.getString(R.string.test_panel_band_connect_only), data.connectOnly)
+            item(latencyGraphic.info, context.getString(R.string.test_panel_band_connect_only), data.connectOnly)
         }
         legend.text = text
         histogram.contentDescription = context.getString(
@@ -705,7 +755,7 @@ class TestPanelController(
                 val flag = TestFormat.flag(r.country)
                 val latency = TestFormat.latency(context, r.latency)
                 value = if (flag.isEmpty()) latency else "$flag $latency"
-                row.value.setTextColor(TestFormat.latencyColor(r.latency))
+                row.value.setTextColor(latencyText.of(r.latency).takeIf { it != 0 } ?: textPrimary)
                 row.bars.isVisible = false
             }
             row.value.setTextIfChanged(value)
@@ -749,8 +799,11 @@ class TestPanelController(
                 context.getString(R.string.test_panel_summary_none_resolved)
             }
 
+            s.kind == TestSpec.KIND_SERVICE -> context.getString(
+                if (s.ok > 0) R.string.service_check_summary_results else R.string.service_check_summary_none
+            )
+
             s.ok == 0 -> context.getString(R.string.test_panel_summary_none_working)
-            s.countryMode -> context.getString(R.string.test_panel_summary_working_countries, s.ok, s.countries.size)
             else -> s.ranking.firstOrNull()?.let {
                 context.getString(R.string.test_panel_summary_working_fastest, s.ok, bestText(s, it))
             } ?: context.getString(R.string.test_panel_summary_working, s.ok)
@@ -759,20 +812,13 @@ class TestPanelController(
     }
 
     private fun currentSummary(s: TestUiState): String {
-        val row = s.rows.values.firstOrNull { it.ok || it.failed }
-            ?: return context.getString(R.string.test_panel_stage_cancelled)
+        val row = s.rows.values.firstOrNull {
+            it.ok || it.failed || s.kind == TestSpec.KIND_URL && it.latency == ProxyEntity.LATENCY_INCONCLUSIVE
+        } ?: return context.getString(R.string.test_panel_stage_cancelled)
         if (row.failed) return context.getString(R.string.test_panel_current_unavailable, row.error)
         return when {
             s.kind == TestSpec.KIND_IP -> listOf(TestFormat.flag(row.country), row.ip).filter { it.isNotEmpty() }
                 .joinToString(" ")
-
-            s.countryMode && row.latency <= 0 -> TestFormat.countryName(row.country)
-
-            s.countryMode -> context.getString(
-                R.string.test_panel_current_country,
-                TestFormat.countryName(row.country),
-                TestFormat.latency(context, row.latency),
-            )
 
             s.kind == TestSpec.KIND_SPEED -> speedText(
                 GroupSort.bitrateToBps(row.dlSpeed).coerceAtLeast(0.0),
@@ -781,13 +827,15 @@ class TestPanelController(
                 "  ",
             )
 
+            s.kind == TestSpec.KIND_SERVICE -> context.getString(R.string.service_check_summary_results)
             row.latency > 0 -> TestFormat.latency(context, row.latency)
+            row.latency == ProxyEntity.LATENCY_INCONCLUSIVE -> context.getString(R.string.test_unknown)
             else -> context.getString(R.string.test_panel_band_connect_only)
         }
     }
 
     private fun bestText(s: TestUiState, best: RankedResult): String = when {
-        s.kind == TestSpec.KIND_SPEED && !s.countryMode ->
+        s.kind == TestSpec.KIND_SPEED ->
             TestFormat.rate(if (s.speedMode == TestUiState.SPEED_MODE_UPLOAD) best.ulBps else best.dlBps)
 
         else -> TestFormat.latency(context, best.latency)
@@ -831,6 +879,7 @@ class TestPanelController(
                 if (DataStore.serviceState.canStop) SagerNet.reloadService()
             }
         }
+        onShowProfile?.invoke(profileId)
         if (fragment.isAdded) fragment.snackbar(context.getString(R.string.test_panel_selected, name)).show()
     }
 
@@ -842,8 +891,9 @@ class TestPanelController(
     private fun sort(s: TestUiState) {
         val groupId = s.groupId
         if (groupId <= 0) return
-        val bySpeed = s.kind == TestSpec.KIND_SPEED && !s.countryMode
+        val bySpeed = s.kind == TestSpec.KIND_SPEED
         val upload = s.speedMode == TestUiState.SPEED_MODE_UPLOAD
+        val fastest = s.ranking.firstOrNull()?.profileId
         runOnDefaultDispatcher {
             val sorted = if (bySpeed) {
                 // Kept like the latency sort, so the next stored result re-sorts instead of undoing the order.
@@ -855,6 +905,7 @@ class TestPanelController(
             onMainDispatcher {
                 if (fragment.isAdded) {
                     fragment.snackbar(if (sorted) R.string.test_panel_sorted else R.string.test_panel_sort_busy).show()
+                    if (sorted && fastest != null) onSorted?.invoke(groupId, fastest)
                 }
             }
         }
@@ -865,15 +916,18 @@ class TestPanelController(
         if (candidates.isEmpty()) return
         runOnDefaultDispatcher {
             // auto_clear_unavailable may already have deleted them in :bg.
-            val position = candidates.withIndex().associate { it.value to it.index }
-            val existing = ProfileManager.getProfiles(candidates).sortedBy { position[it.id] }
-            val existingIds = existing.map { it.id }
-            val existingSet = existingIds.toHashSet()
+            val existingSet = candidates.chunked(ProfileManager.CHUNK)
+                .flatMapTo(HashSet()) { SagerDatabase.proxyDao.existingIds(it) }
+            val existingIds = candidates.filter { it in existingSet }
             val gone = candidates.filter { it !in existingSet }
             if (gone.isNotEmpty()) TestSessionClient.markRemoved(gone)
-            if (existing.isEmpty()) return@runOnDefaultDispatcher
-            val names = existing.take(10).map { it.displayName() }
+            if (existingIds.isEmpty()) return@runOnDefaultDispatcher
+            // Only the names the confirmation lists are loaded.
+            val shown = existingIds.take(10)
+            val rows = ProfileManager.getProfiles(shown).associateBy { it.id }
+            val names = shown.mapNotNull { rows[it]?.displayName() }
             val skipConfirmation = DataStore.skipDeleteConfirmation
+            val warning = if (skipConfirmation) "" else GroupRepo.hopWarning(existingIds)
             onMainDispatcher {
                 if (!fragment.isAdded) return@onMainDispatcher
                 if (skipConfirmation) {
@@ -881,9 +935,9 @@ class TestPanelController(
                 } else {
                     context.confirmAction(
                         context.resources.getQuantityString(
-                            R.plurals.confirm_remove_unavailable, existing.size, existing.size
+                            R.plurals.confirm_remove_unavailable, existingIds.size, existingIds.size
                         ),
-                        context.nameList(names, total = existing.size),
+                        context.nameList(names, total = existingIds.size) + warning,
                         R.string.delete,
                     ) { deleteProfiles(existingIds) }
                 }

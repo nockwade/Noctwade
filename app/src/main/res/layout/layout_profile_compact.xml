@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The compact row of layout_profile: one line with the name, the test result and the menu. The views the holder
-     binds but this row never shows (address, type, traffic, error, edit, share) stay gone. -->
+<!-- The compact row of layout_profile: one line with the name, the latency and exit flag, and the menu. The views the
+     holder binds but this row never shows (address, exit IP, services, type, traffic, error, edit, share) stay gone. -->
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
@@ -37,19 +37,37 @@
                 android:minHeight="0dp"
                 android:visibility="gone" />
 
-            <TextView
-                android:id="@+id/profile_name"
+            <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:paddingStart="12dp"
-                android:paddingVertical="6dp"
-                android:singleLine="true"
-                android:textAppearance="?android:attr/textAppearanceSmall"
-                android:textColor="?android:attr/textColorPrimary"
-                android:textStyle="bold"
-                tools:text="@string/profile_name" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp">
+
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/pin_icon"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:layout_marginEnd="4dp"
+                    android:contentDescription="@string/profiles_pinned"
+                    android:visibility="gone"
+                    app:srcCompat="@drawable/ic_baseline_push_pin_24"
+                    app:tint="?attr/accentOrTextSecondary" />
+
+                <TextView
+                    android:id="@+id/profile_name"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:paddingVertical="6dp"
+                    android:singleLine="true"
+                    android:textAppearance="?android:attr/textAppearanceSmall"
+                    android:textColor="?android:attr/textColorPrimary"
+                    android:textStyle="bold"
+                    tools:text="@string/profile_name" />
+            </LinearLayout>
 
             <com.google.android.material.progressindicator.CircularProgressIndicator
                 android:id="@+id/test_progress"
@@ -72,7 +90,7 @@
                 android:textAppearance="?android:attr/textAppearanceSmall"
                 android:textColor="?android:attr/textColorSecondary"
                 android:visibility="gone"
-                tools:text="🇩🇪 135 ms"
+                tools:text="135 ms  🇩🇪"
                 tools:visibility="visible" />
 
             <androidx.appcompat.widget.AppCompatImageView
@@ -108,6 +126,18 @@
 
             <TextView
                 android:id="@+id/profile_address"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/profile_exit_ip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/profile_services"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:visibility="gone" />

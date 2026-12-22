@@ -8,6 +8,7 @@ import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.appRequestsNeedProxy
 import io.nekohasekai.sagernet.ktx.appRequestsViaProxy
+import io.nekohasekai.sagernet.ktx.noProfileRequestError
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.link.LinkCodec
 import kotlinx.coroutines.CancellationException
@@ -21,7 +22,9 @@ object WarpClient {
     const val TUNNEL_MASQUE = "masque"
     /** The warp_mode that runs the WireGuard identity as AmneziaWG; it registers as [TUNNEL_WIREGUARD]. */
     const val MODE_AMNEZIA = "amnezia"
-    const val DEFAULT_API_HOST = "api.cloudflareclient.com"
+    /** The core's warp defaultAPIHosts, tried in order while warp_api_hosts is empty. */
+    @JvmField
+    val DEFAULT_API_HOSTS: List<String> = listOf("api.cloudflareclient.com", "api.devices.cloudflare.com")
     const val TERMS_URL = "https://www.cloudflare.com/application/terms/"
 
     /** One registration of the requested tunnel type; device id, token and license are not stored (as on the desktop). */
@@ -96,7 +99,7 @@ object WarpClient {
     fun proxy(): String {
         if (!appRequestsViaProxy()) return ""
         if (!DataStore.serviceState.connected) {
-            if (appRequestsNeedProxy()) error(app.getString(R.string.warp_proxy_not_started))
+            if (appRequestsNeedProxy()) error(noProfileRequestError(R.string.warp_proxy_not_started))
             return ""
         }
         if (DataStore.mixedInboundDisabled) return ""
@@ -115,8 +118,12 @@ object WarpClient {
     suspend fun register(tunnelType: String): Identity = withContext(Dispatchers.IO) {
         val proxy = proxy()
         val hosts = DataStore.warpApiHosts.toTypedArray()
+        val fragment = DataStore.warpApiTlsFragment
+        val recordFragment = DataStore.warpApiTlsRecordFragment
+        // The screen validates the delay only while fragmenting is on.
+        val fallbackDelay = if (fragment) DataStore.warpApiTlsFragmentFallbackDelay.trim() else ""
         val raw = try {
-            CoreServiceClient.call { it.warpRegister(tunnelType, proxy, hosts) }
+            CoreServiceClient.call { it.warpRegister(tunnelType, proxy, hosts, fragment, recordFragment, fallbackDelay) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

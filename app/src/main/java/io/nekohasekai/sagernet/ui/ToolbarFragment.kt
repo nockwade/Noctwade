@@ -10,6 +10,7 @@ import com.google.android.material.appbar.AppBarLayout
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.utils.Theme
 import io.nekohasekai.sagernet.widget.applyTopInset
+import io.nekohasekai.sagernet.ktx.openNavigation
 
 open class ToolbarFragment : Fragment {
 

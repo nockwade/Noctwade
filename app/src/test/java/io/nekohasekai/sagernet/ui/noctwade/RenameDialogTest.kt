@@ -6,7 +6,6 @@ import android.os.Looper
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
-import com.google.android.material.textfield.TextInputEditText
 import io.nekohasekai.sagernet.R
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,25 +38,22 @@ class RenameDialogTest {
         NoctwadeDialogs.groupName(host, "Original") { saved = it }
         shadowOf(Looper.getMainLooper()).idle()
         val dialog = ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog
-        fun find(v: android.view.View): TextInputEditText? {
-            if (v is TextInputEditText) return v
-            if (v is android.view.ViewGroup)
-                for (i in 0 until v.childCount) {
-                    find(v.getChildAt(i))?.let {
-                        return it
-                    }
-                }
-            return null
+        fun views(v: android.view.View, out: MutableList<android.view.View> = ArrayList()): List<android.view.View> {
+            out += v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) views(v.getChildAt(i), out)
+            return out
         }
-        val input = find(dialog.window!!.decorView)!!
+        val all = views(dialog.window!!.decorView)
+        val input = all.filterIsInstance<android.widget.EditText>().single()
+        val save = all.filterIsInstance<android.widget.TextView>().first { it !is android.widget.EditText && it.text.toString() == a.getString(R.string.nw_save) }
         assertTrue(input.parent is android.view.ViewGroup)
         input.setText("  ")
-        dialog.getButton(-1).performClick()
+        save.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(saved)
         assertTrue(dialog.isShowing)
         input.setText("New name")
-        dialog.getButton(-1).performClick()
+        save.performClick()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals("New name", saved)
         controller.pause().stop().destroy()
