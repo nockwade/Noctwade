@@ -3,7 +3,7 @@
 Noctwade 2.1.2 (2026-12-22) is derived from [throneproj/ThroneForAndroid v2.1.2](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.2) (`5501bf323e0e1960a7f5b7cb31cef64b8c0e44f9`). Development started from `5653af94` (v2.0.3). Under GPLv3 §5(a) this file states that the files were modified and when.
 
 ## 2.1.2 (2026-12-22)
-- Updated the GitHub overview with original banner art, demo screenshots, installation and verification instructions. Consolidated the release notes under the version heading recognized by the updater.
+- Updated the GitHub overview with original banner art, on-device screenshots with anonymized subscription details, installation and verification instructions. Consolidated the release notes under the version heading recognized by the updater.
 - Exclude private app data (including profiles, subscription URLs and database WAL) from Android Auto Backup. Direct Android 12+ device transfer and manual export remain available. On Android 7–11 use manual export.
 - Accept single-rule RoscomVPN profiles: DNS hijacking is now generated separately by Throne. Empty imports remain rejected.
 - Group checks show one compact progress counter, with a full spoken description for screen readers.

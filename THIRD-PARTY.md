@@ -20,6 +20,6 @@ Rule-set snapshots are in `app/src/main/assets/noctwade-rule-sets/` with URLs an
 
 ## Documentation and build resources
 
-The banner in `docs/images/noctwade.png` is an original geometric illustration for Noctwade. The wordmark uses [Unbounded](app/src/main/assets/licenses/unbounded-OFL.txt). The other images in `docs/images/` are Noctwade UI renders with demo data, including [Lucide](app/src/main/assets/licenses/lucide.txt) icons and [flag-icons](app/src/main/assets/noctwade-flags/LICENSE.txt). No third-party character packs are shown or distributed.
+The banner in `docs/images/noctwade.png` is an original geometric illustration for Noctwade. The wordmark uses [Unbounded](app/src/main/assets/licenses/unbounded-OFL.txt). The other images in `docs/images/` are screenshots supplied by the maintainer, captured on an Android phone with the built-in Amethyst theme. The status bar was cropped and server names and subscription details were replaced with examples. The interface includes [Lucide](app/src/main/assets/licenses/lucide.txt) icons and [flag-icons](app/src/main/assets/noctwade-flags/LICENSE.txt). No third-party character packs are shown or distributed.
 
 The build also fetches [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard) including Noto Color Emoji (SIL OFL; see the bundled dashboard's `licenses/` directory). The [built-in routing sets](buildScript/fetch_rulesets.sh) use the upstream [routeprofiles catalog](https://github.com/throneproj/routeprofiles/blob/rule-set/srslist.h). The respective project licences and notices apply.

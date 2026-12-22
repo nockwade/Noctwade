@@ -4,7 +4,7 @@
 
 * Избранное по всем подпискам, сохранение свёрнутых групп и разовый отчёт об обновлении.
 * В приложении отключено автоматическое облачное резервное копирование. Перед сменой устройства экспортируйте профили.
-* Обновлены оформление и инструкции по установке на странице проекта.
+* На странице проекта — снимки с телефона с обезличенными данными и инструкции по установке.
 
 - Exclude private app data (including profiles, subscription URLs and database WAL) from Android Auto Backup. Direct Android 12+ device transfer and manual export remain available. On Android 7–11 use manual export.
 - Accept single-rule RoscomVPN profiles: DNS hijacking is now generated separately by Throne. Empty imports remain rejected.

@@ -13,11 +13,11 @@
 
 <p align="center">
   <a href="docs/images/home.png"><img src="docs/images/home.png" width="29%" alt="Главная: подключение, трафик и выбранный сервер"></a>&nbsp;
-  <a href="docs/images/servers.png"><img src="docs/images/servers.png" width="29%" alt="Список серверов: избранное, поиск и задержка"></a>&nbsp;
-  <a href="docs/images/themes.png"><img src="docs/images/themes.png" width="29%" alt="Светлая тема и выбор цветов"></a>
+  <a href="docs/images/servers.png"><img src="docs/images/servers.png" width="29%" alt="Панель серверов: подписки, поиск и избранное"></a>&nbsp;
+  <a href="docs/images/themes.png"><img src="docs/images/themes.png" width="29%" alt="Темы и персонализация: выбран тёмный «Аметист»"></a>
 </p>
 
-<p align="center"><sub>Главная · Серверы · Оформление — снимки интерфейса с демонстрационными данными</sub></p>
+<p align="center"><sub>Главная · Серверы · Темы — снимки с телефона, тема «Аметист». Названия и данные подписок заменены примерами.</sub></p>
 
 ## Какой файл скачать?
 
@@ -75,7 +75,7 @@ SHA-256 **сертификата**, который проверяет и вст�
 
 ## English
 
-**Noctwade** is an unofficial Android proxy client based on [ThroneForAndroid v2.1.2](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.2) and sing-box. It is not affiliated with or supported by Throne or SagerNet. Built with AI assistance, licensed under GPL-3.0. No subscription or servers are included.
+**Noctwade** is an unofficial Android proxy client based on [ThroneForAndroid v2.1.2](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.2) and sing-box. It is not affiliated with or supported by Throne or SagerNet. Built with AI assistance, licensed under GPL-3.0. No subscription or servers are included. The screenshots above were captured on a phone using the Amethyst theme. Server names and subscription details have been replaced with sample data.
 
 [Download ARM64](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-arm64-v8a.apk) · [Universal APK](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-universal.apk) · [All releases](https://github.com/nockwade/Noctwade/releases) · [Checksums](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/SHA256SUMS)
 
