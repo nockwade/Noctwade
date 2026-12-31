@@ -54,7 +54,7 @@ tasks.matching { it.name == "preBuild" }.configureEach {
 
 dependencies {
 
-    implementation(fileTree("libs"))
+    implementation(fileTree("libs") { exclude("offline/**") })
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.core:core-ktx:1.13.1")
@@ -81,6 +81,11 @@ dependencies {
     implementation("org.yaml:snakeyaml:2.3")
     implementation("com.github.daniel-stoneuk:material-about-library:3.2.0-rc01")
     implementation("com.jakewharton:process-phoenix:2.1.2")
+    for (module in listOf("core", "service")) {
+        val cached = file("libs/offline/$module-6.0.0.aar")
+        if (cached.isFile) implementation(files(cached))
+        else implementation("com.github.topjohnwu.libsu:$module:6.0.0")
+    }
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

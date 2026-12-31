@@ -11,7 +11,6 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.SweepGradient
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -33,9 +32,8 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * Connect button: a soft disc under a slowly turning gradient halo with small triangles, as in the
- * game's UI. Connecting splits the halo into arcs and speeds it up; connected fills the disc with
- * the accent and sends gentle ripples out. One TimeAnimator drives everything and stops when
+ * The lunar disc stays upright. Only its orbit follows a drag or the connection animation.
+ * One TimeAnimator drives everything and stops when
  * hidden, with animations off or in economy mode.
  */
 class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
@@ -331,7 +329,10 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
         canvas.restoreToCount(save)
     }
 
-    // A white (light) or deep (dark) disc under a slowly turning halo, a soft glow and small triangles.
+    private val moon = if (NoctwadeTheme.palette(context) == NoctwadeTheme.LAKE) {
+        context.getDrawable(R.drawable.nw_moon)?.apply { setBounds(0, 0, 240, 240) }
+    } else null
+    private val moonMask = Path().apply { addCircle(120f, 120f, 77.25f, Path.Direction.CW) }
     private val baDisc =
         LinearGradient(
             120f,
@@ -366,21 +367,17 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
             floatArrayOf(.48f, .70f, 1f),
             Shader.TileMode.CLAMP,
         )
-    private val baHalo =
-        SweepGradient(
-            120f,
-            120f,
-            intArrayOf(accent, secondary, accent),
-            null,
-        )
-    private val baTriangle =
-        Path().apply {
-            moveTo(0f, -4.5f)
-            lineTo(4f, 2.6f)
-            lineTo(-4f, 2.6f)
-            close()
-        }
-    private val baHaloBounds = RectF(28f, 28f, 212f, 212f)
+    private val star = Path().apply {
+        moveTo(0f, -5f)
+        lineTo(1.4f, -1.4f)
+        lineTo(5f, 0f)
+        lineTo(1.4f, 1.4f)
+        lineTo(0f, 5f)
+        lineTo(-1.4f, 1.4f)
+        lineTo(-5f, 0f)
+        lineTo(-1.4f, -1.4f)
+        close()
+    }
 
     private fun drawHalo(canvas: Canvas) {
         val breathe = .5f + .5f * sin(time * 1.05f)
@@ -404,10 +401,12 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
             }
         }
 
+        val style = haloStyle()
+        if (style == HaloShaders.CLASSIC) moon?.draw(canvas)
         // The halo (not the disc) turns by the angle the finger gave it.
         val turned = canvas.save()
         if (manual != 0f) canvas.rotate(manual, 120f, 120f)
-        when (val style = haloStyle()) {
+        when (style) {
             HaloShaders.NONE -> {}
             HaloShaders.RINGS -> drawRings(canvas, lift, breathe)
             HaloShaders.CLASSIC -> drawClassic(canvas, lift, breathe)
@@ -418,7 +417,31 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
                 } else if (!drawShader(canvas, style)) drawClassic(canvas, lift, breathe)
         }
         canvas.restoreToCount(turned)
-        drawDisc(canvas)
+        if (moon == null) {
+            drawDisc(canvas)
+        } else {
+            if (style != HaloShaders.CLASSIC) {
+                val save = canvas.save()
+                canvas.clipPath(moonMask)
+                moon.draw(canvas)
+                canvas.restoreToCount(save)
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 2.6f
+            if (connecting > 0f) {
+                paint.color = withAlpha(accent, (255 * connecting).toInt())
+                canvas.drawArc(39f, 39f, 201f, 201f, spin, 105f, false, paint)
+            }
+            if (mix > 0f) {
+                paint.color = withAlpha(secondary, (255 * mix).toInt())
+                canvas.drawCircle(120f, 120f, 81f, paint)
+            }
+            if (isFocused) {
+                paint.color = accent
+                canvas.drawCircle(120f, 120f, 117f, paint)
+            }
+        }
     }
 
     /** The halo picture of a pack ring (decoded once per key, at most 512 px). */
@@ -501,58 +524,39 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
             }
     }
 
-    /** Two thin rings and twelve dots turning slowly: the canvas halo that needs no GPU shader. */
     private fun drawRings(canvas: Canvas, lift: Float, breathe: Float) {
         paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeWidth = 1.2f
+        paint.color = withAlpha(secondary, (115 + 95 * lift).toInt())
+        canvas.drawCircle(120f, 120f, 89f, paint)
         paint.strokeWidth = 1.6f
-        paint.color = withAlpha(accent, (120 + 100 * lift).toInt())
-        canvas.drawCircle(120f, 120f, 99f, paint)
-        paint.strokeWidth = 1f
-        paint.color = withAlpha(secondary, (70 + 70 * lift).toInt())
-        canvas.drawCircle(120f, 120f, 108f, paint)
-        paint.style = Paint.Style.FILL
-        for (k in 0 until 12) {
-            val deg = spin * .6f + k * 30f
-            val rad = Math.toRadians(deg.toDouble())
-            val big = k % 3 == 0
-            paint.color = withAlpha(if (big) accent else secondary, (110 + 120 * lift * (.7f + .3f * breathe)).toInt())
-            canvas.drawCircle(120f + 108f * cos(rad).toFloat(), 120f + 108f * sin(rad).toFloat(), if (big) 3.4f else 2f, paint)
+        paint.color = withAlpha(accent, (155 + 90 * lift).toInt())
+        for (k in 0..1) {
+            val angle = spin * .65f + k * 180f
+            canvas.drawArc(16f, 16f, 224f, 224f, angle + 7f, 166f, false, paint)
+            val rad = Math.toRadians(angle.toDouble())
+            canvas.drawCircle(120f + 104f * cos(rad).toFloat(), 120f + 104f * sin(rad).toFloat(), 2f + breathe, paint)
         }
     }
 
     private fun drawClassic(canvas: Canvas, lift: Float, breathe: Float) {
-        // Thin guide ring and four small triangles drifting the other way.
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1f
-        paint.color = withAlpha(accent, (46 + 40 * lift).toInt())
-        canvas.drawCircle(120f, 120f, 108f, paint)
-        paint.style = Paint.Style.FILL
-        for (k in 0..3) {
-            val deg = -spin * .5f + k * 90f
-            val rad = Math.toRadians(deg.toDouble() - 90.0)
-            val tri = canvas.save()
-            canvas.translate(120f + 108f * cos(rad).toFloat(), 120f + 108f * sin(rad).toFloat())
-            canvas.rotate(deg + 180f)
-            paint.color = withAlpha(if (k % 2 == 0) accent else secondary, (130 + 90 * lift).toInt())
-            canvas.drawPath(baTriangle, paint)
-            canvas.restoreToCount(tri)
+        // The lake artwork already contains its concentric rings.
+        if (moon == null) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1f
+            paint.color = withAlpha(accent, (100 + 100 * lift).toInt())
+            canvas.drawCircle(120f, 120f, 84f, paint)
+            paint.color = withAlpha(secondary, (75 + 85 * lift).toInt())
+            canvas.drawCircle(120f, 120f, 96f, paint)
         }
-
-        // The halo: a glowing band under a crisp gradient ring, split into arcs while connecting.
-        val haloSave = canvas.save()
-        canvas.rotate(spin, 120f, 120f)
-        paint.style = Paint.Style.STROKE
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.shader = baHalo
-        val gap = 28f * connecting
-        paint.strokeWidth = 11f
-        paint.alpha = (34 + 50 * lift * (.7f + .3f * breathe)).toInt()
-        for (k in 0..2) canvas.drawArc(baHaloBounds, k * 120f + gap / 2f, 120f - gap, false, paint)
-        paint.strokeWidth = 3.4f
-        paint.alpha = (150 + 105 * lift).toInt()
-        for (k in 0..2) canvas.drawArc(baHaloBounds, k * 120f + gap / 2f, 120f - gap, false, paint)
-        paint.shader = null
-        canvas.restoreToCount(haloSave)
+        val angle = Math.toRadians((spin - 52f).toDouble())
+        val saved = canvas.save()
+        canvas.translate(120f + 96f * cos(angle).toFloat(), 120f + 96f * sin(angle).toFloat())
+        paint.style = Paint.Style.FILL
+        paint.color = withAlpha(accent, (165 + 45 * breathe + 45 * lift).toInt())
+        canvas.drawPath(star, paint)
+        canvas.restoreToCount(saved)
     }
 
     private fun drawDisc(canvas: Canvas) {

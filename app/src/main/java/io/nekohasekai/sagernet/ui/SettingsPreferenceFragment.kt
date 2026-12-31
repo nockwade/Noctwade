@@ -12,8 +12,10 @@ import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ktx.FixedLinearLayoutManager
+import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.confirmAction
 import io.nekohasekai.sagernet.ktx.triggerFullRestart
+import io.nekohasekai.sagernet.utils.AppLocale
 
 /**
  * The settings root: one entry per sub-screen (io.nekohasekai.sagernet.ui.settings and the backup page, opened by

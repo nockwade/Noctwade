@@ -9,6 +9,7 @@ import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.CoreServiceClient
+import io.nekohasekai.sagernet.bg.root.RootClient
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.RouteDnsSettings
@@ -149,6 +150,15 @@ object DiagnosticsCapture {
         try {
             val attachments = ArrayList<String>()
             attachments.add(File(work, "client.json").apply { writeText(clientInfo()) }.path)
+            if (DataStore.rootMode) {
+                try {
+                    RootClient.dumpState()?.let { attachments.add(File(work, "root-state.txt").apply { writeText(it) }.path) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Logs.w(e)
+                }
+            }
             if (options.includeLogs) {
                 try {
                     val log = LogExport.build(app, DataStore.logExportRedact, false)
@@ -206,7 +216,8 @@ object DiagnosticsCapture {
         } else {
             null
         }
-        val dns = RouteDnsSettings.global()
+        val (dns, routeOwnsDns) = runCatching { RouteDnsSettings.current() }
+            .getOrElse { RouteDnsSettings.global() to false }
         return JsonWriter.writeIndented(
             jsonObjectOf(
                 "throne_version" to SagerNet.appVersionNameForDisplay,
@@ -220,10 +231,11 @@ object DiagnosticsCapture {
                 "service_state" to state.name.lowercase(Locale.ROOT),
                 "proxy_running" to state.started,
                 "running_profile_type" to profileType.orEmpty(),
-                "tun" to (DataStore.serviceMode == Key.MODE_VPN),
+                "tun" to (DataStore.serviceMode == Key.MODE_VPN || DataStore.rootMode),
                 "enable_stats" to SettingsRegistry.ENABLE_STATS.read(store),
                 "resolve_domain_strategy" to SettingsRegistry.DOMAIN_STRATEGY.read(store),
                 "fake_dns" to dns.fakeDns,
+                "route_custom_dns" to routeOwnsDns,
                 "enable_tun_routing" to SettingsRegistry.ENABLE_TUN_ROUTING.read(store),
             )
         )

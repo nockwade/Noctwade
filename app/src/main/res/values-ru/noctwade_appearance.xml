@@ -29,6 +29,7 @@
     <string name="nw_packs_delete">Удалить пакет «%1$s»?</string>
     <string name="nw_packs_counts">Фонов: %1$d · персонажей: %2$d · нимбов: %3$d</string>
     <string name="nw_gallery_failed">Не удалось открыть изображение</string>
+    <string name="nw_theme_lake">Лунное озеро</string>
     <string name="nw_theme_p_sky">Небо</string>
     <string name="nw_theme_p_sakura">Сакура</string>
     <string name="nw_theme_p_lavender">Лаванда</string>

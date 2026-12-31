@@ -8,7 +8,8 @@ internal object AppIconTable {
 
     val all =
         listOf(
-            Icon("default", R.string.nw_icon_default, R.mipmap.ic_noctwade),
+            Icon("default", R.string.nw_icon_default, R.mipmap.ic_moonlake),
+            Icon("classic", R.string.nw_icon_classic, R.mipmap.ic_nwi_classic),
             Icon("sky", R.string.nw_icon_sky, R.mipmap.ic_nwi_sky),
             Icon("sakura", R.string.nw_icon_sakura, R.mipmap.ic_nwi_sakura),
             Icon("mint", R.string.nw_icon_mint, R.mipmap.ic_nwi_mint),

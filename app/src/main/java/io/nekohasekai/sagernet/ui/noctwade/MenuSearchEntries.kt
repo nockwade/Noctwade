@@ -77,9 +77,9 @@ internal object MenuSearchEntries {
                 add("fragment_size", R.string.fragment_size, 0)
                 add("fragment_sleep", R.string.fragment_sleep, 0)
                 add(
-                    "fragment_default_on",
-                    R.string.preset_default_on,
-                    R.string.preset_fragment_default_on_sum,
+                    "fragment_default_method",
+                    R.string.setting_default,
+                    R.string.preset_fragment_default_method_sum,
                 )
                 add(
                     "tls_tricks_default_on",
@@ -100,6 +100,7 @@ internal object MenuSearchEntries {
                 )
             }
             screen(TESTING_SETTINGS, R.string.settings_testing) {
+                add("url_test_check_stall", R.string.url_test_check_stall, R.string.url_test_check_stall_sum)
                 add("test_url", R.string.connection_test_url, 0)
                 add("direct_test_url", R.string.direct_test_url, 0)
                 add(
@@ -182,6 +183,7 @@ internal object MenuSearchEntries {
             }
             screen(GENERAL_SETTINGS, R.string.settings_general) {
                 add(ServerListOrder.KEY, R.string.nw_server_order, 0)
+                add("networkActionsScreen", R.string.network_actions, R.string.network_actions_sum)
                 add("serviceMode", R.string.service_mode, 0)
                 add("kill_switch", R.string.kill_switch, R.string.kill_switch_summary)
                 add("remember_enable", R.string.auto_connect, R.string.auto_connect_summary)

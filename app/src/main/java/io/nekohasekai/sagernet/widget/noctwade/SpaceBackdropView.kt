@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.View
 import android.widget.FrameLayout
+import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme
 import io.nekohasekai.sagernet.ui.noctwade.ThemePacks
 import java.lang.ref.WeakReference
@@ -49,6 +50,7 @@ class SpaceBackdropView @JvmOverloads constructor(context: Context, attrs: Attri
                         }
                 }
         }
+    private val lake by lazy { (resources.getDrawable(R.drawable.nw_lake, context.theme) as android.graphics.drawable.BitmapDrawable).bitmap }
     private var backdrop: NoctwadeTheme.Backdrop? = null
     private var loading: Future<*>? = null
     private var token = 0
@@ -90,8 +92,13 @@ class SpaceBackdropView @JvmOverloads constructor(context: Context, attrs: Attri
         token++
         loading?.cancel(true)
         requested = null
-        picture.set(null, ThemePacks.Fit.COVER, 0f)
-        picture.visibility = if (b is NoctwadeTheme.Backdrop.Picture) VISIBLE else GONE
+        val isLake = b === NoctwadeTheme.Backdrop.Lake
+        scene.visibility = if (isLake) GONE else VISIBLE
+        picture.translationX = 0f
+        picture.translationY = 0f
+        picture.set(if (isLake) lake else null, ThemePacks.Fit.COVER, 0f)
+        picture.visibility = if (b is NoctwadeTheme.Backdrop.Gradient) GONE else VISIBLE
+        picture.foreground = if (isLake && NoctwadeTheme.light(context)) android.graphics.drawable.ColorDrawable(0xA8EDF4EB.toInt()) else null
         scrim.visibility = if (!previewMode && b is NoctwadeTheme.Backdrop.Picture) VISIBLE else GONE
         load()
     }
@@ -105,12 +112,13 @@ class SpaceBackdropView @JvmOverloads constructor(context: Context, attrs: Attri
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         if (w > 0 && h > 0) {
-            val margin = (16 * resources.displayMetrics.density).toInt()
+            val still = backdrop === NoctwadeTheme.Backdrop.Lake
+            val margin = if (still) 0 else (16 * resources.displayMetrics.density).toInt()
             (picture.layoutParams as LayoutParams).apply {
                 width = w + margin * 2
                 leftMargin = -margin
-                height = h + maxOf((h * .08f).toInt(), margin * 2)
-                topMargin = -maxOf((h * .03f).toInt(), margin)
+                height = if (still) h else h + maxOf((h * .08f).toInt(), margin * 2)
+                topMargin = if (still) 0 else -maxOf((h * .03f).toInt(), margin)
             }
         }
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -156,12 +164,12 @@ class SpaceBackdropView @JvmOverloads constructor(context: Context, attrs: Attri
 
     fun setEffectsVisible(visible: Boolean) {
         explicitlyVisible = visible
-        scene.setActive(visible)
+        scene.setActive(visible && scene.visibility == VISIBLE)
     }
 
     override fun onVisibilityAggregated(visible: Boolean) {
         super.onVisibilityAggregated(visible)
-        scene.setActive(explicitlyVisible && visible)
+        scene.setActive(explicitlyVisible && visible && scene.visibility == VISIBLE)
     }
 
     /**

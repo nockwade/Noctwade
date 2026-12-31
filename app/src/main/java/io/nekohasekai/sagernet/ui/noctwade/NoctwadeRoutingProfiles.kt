@@ -16,6 +16,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.*
+import io.nekohasekai.sagernet.route.RouteEndpointShare
 import io.nekohasekai.sagernet.route.RouteProfile
 import io.nekohasekai.sagernet.route.RouteShare
 import io.nekohasekai.sagernet.ui.RouteFragment
@@ -414,7 +415,7 @@ class NoctwadeRoutingProfilesFragment : Fragment() {
     }
 
     private fun shareJson(p: RouteProfile) =
-        io.nekohasekai.sagernet.outbound.json.JsonWriter.write(RouteShare.toShareObject(p, RouteManager::profileName))
+        io.nekohasekai.sagernet.outbound.json.JsonWriter.write(RouteShare.toShareObject(p, RouteEndpointShare.export(p, StoredProfiles()), RouteManager::profileName))
 
     private fun importText(input: String) {
         if (RouteImports.isRemoteRouteLink(input)) {
@@ -432,13 +433,20 @@ class NoctwadeRoutingProfilesFragment : Fragment() {
                 val imported = RouteImports.parse(input)
                 val p = imported.profile
                 if (p == null) throw IllegalArgumentException(imported.fatal)
+                val target = RouteImports.target(requireContext(), imported) ?: return@launch
                 p.name = RouteImports.nameOf(requireContext(), p)
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.route_import_title)
                     .setMessage(
-                        RouteImports.withNotes(requireContext(), p.name, imported.warnings)
+                        RouteImports.withNotes(requireContext(), RouteImports.withProfileNotes(requireContext(), p.name, p, target), imported.warnings)
                     )
-                    .setPositiveButton(R.string.nw_routing_configure) { _, _ -> openDraft(p) }
+                    .setPositiveButton(if (imported.endpoints == null) R.string.nw_routing_configure else R.string.yes) { _, _ ->
+                        if (imported.endpoints == null) openDraft(p)
+                        else viewLifecycleOwner.lifecycleScope.launch {
+                            val error = RouteImports.store(imported, target)
+                            if (error == null) refresh() else status?.text = error
+                        }
+                    }
                     .setNegativeButton(android.R.string.cancel, null)
                     .show()
             } catch (e: CancellationException) {
@@ -467,7 +475,7 @@ class NoctwadeRoutingProfilesFragment : Fragment() {
                     viewLifecycleOwner.lifecycleScope.launch {
                         val link =
                             withContext(Dispatchers.IO) {
-                                RouteShare.toShareLink(p, RouteManager::profileName)
+                                RouteShare.toShareLink(p, RouteEndpointShare.export(p, StoredProfiles()), RouteManager::profileName)
                             }
                         SagerNet.trySetPrimaryClip(link)
                     }

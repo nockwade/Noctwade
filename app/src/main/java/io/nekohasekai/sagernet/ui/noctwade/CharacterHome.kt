@@ -162,7 +162,7 @@ internal class CharacterHome(
         scene.clipChildren = !free
         (scroll as? ViewGroup)?.let {
             it.clipChildren = !free
-            it.clipToPadding = !free
+            it.clipToPadding = false // Keep the cards visible across the navigation inset when the zoom ends.
             (it.getChildAt(0) as? ViewGroup)?.clipChildren = !free
         }
         content.clipChildren = !free

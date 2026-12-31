@@ -1,0 +1,1 @@
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/nw_chevron" android:contentDescription="@null"/>

@@ -32,6 +32,10 @@
 
 **Обновление.** Сначала экспортируйте профили и настройки. Поверх релизной 2.0.6 с той же подписью можно установить новый APK без удаления. Noctwade и Throne устанавливаются отдельно. В 2.1.2 отключено облачное копирование данных приложения: на Android 7–11 используйте ручной экспорт, на Android 12+ также доступен прямой перенос между устройствами. Старые копии автоматически не удаляются.
 
+## Изменения 2.2.0
+
+[Описание локальной версии](CHANGELOG.md). Ссылки на скачивание выше относятся к опубликованной версии 2.1.2.
+
 ## Что нового в [2.1.2](https://github.com/nockwade/Noctwade/releases/tag/v2.1.2)
 
 - **Избранное.** Нажмите ★ у сервера, затем звезду рядом с поиском. В списке останутся отмеченные серверы из всех групп. Проверка пинга учитывает фильтр.
@@ -75,7 +79,7 @@ SHA-256 **сертификата**, который проверяет и вст�
 
 ## English
 
-**Noctwade** is an unofficial Android proxy client based on [ThroneForAndroid v2.1.2](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.2) and sing-box. It is not affiliated with or supported by Throne or SagerNet. Built with AI assistance, licensed under GPL-3.0. No subscription or servers are included. The screenshots above were captured on a phone using the Amethyst theme. Server names and subscription details have been replaced with sample data.
+**Noctwade** is an unofficial Android proxy client based on [ThroneForAndroid v2.2.0](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.2.0) and sing-box. It is not affiliated with or supported by Throne or SagerNet. Built with AI assistance, licensed under GPL-3.0. No subscription or servers are included. The screenshots above were captured on a phone using the Amethyst theme. Server names and subscription details have been replaced with sample data.
 
 [Download ARM64](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-arm64-v8a.apk) · [Universal APK](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/Noctwade-2.1.2-universal.apk) · [All releases](https://github.com/nockwade/Noctwade/releases) · [Checksums](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/SHA256SUMS)
 
@@ -85,7 +89,7 @@ Export your profiles before upgrading. Android cloud backup is disabled for the 
 
 ## Лицензия и авторство
 
-Noctwade — **неофициальный форк** [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid/tree/5501bf323e0e1960a7f5b7cb31cef64b8c0e44f9). Авторы Throne и SagerNet его не поддерживают. Не направляйте им отчёты об ошибках этого форка. Изменения распространяются на условиях GNU GPL v3.0. У сторонних компонентов свои лицензии.
+Noctwade — **неофициальный форк** [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid/tree/0da491bdf097a653506aa100a04385a91b1cc3b9). Авторы Throne и SagerNet его не поддерживают. Не направляйте им отчёты об ошибках этого форка. Изменения распространяются на условиях GNU GPL v3.0. У сторонних компонентов свои лицензии.
 
 [LICENSE](LICENSE) · [AUTHORS](AUTHORS) · [Сторонние материалы](THIRD-PARTY.md) · [README оригинала](README.upstream.md)
 
@@ -117,7 +121,7 @@ Signing: set `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIA
 
 ### Corresponding source of the core
 
-The APK uses the **unmodified** [throneproj/Throne](https://github.com/throneproj/Throne) `core/` at `8a8bd77aacf0681e24b6111b0b5da1ff37a69629` (sing-box v1.15.0-beta.1 via `throneproj/sing-box` `fa289a3b5448`; see `core/go.mod`). For this build, use the Android build script supplied in [ThroneCore-source.zip](https://github.com/nockwade/Noctwade/releases/download/v2.1.2/ThroneCore-source.zip) (GPLv3 §6): the ARMv7 link runs separately with `-debugtramp=2`, keeping the release's protocol tags.
+The APK uses the **unmodified** [throneproj/Throne](https://github.com/throneproj/Throne) `core/` at `b029b56ab1bc08a4cd07dca195495d548f42f381` (sing-box v1.15.0-beta.6 via `throneproj/sing-box` `7d5e7e22a5df`; see `core/go.mod`). For the local 2.2.0 build, use [script/build_android.sh](https://github.com/throneproj/Throne/blob/b029b56ab1bc08a4cd07dca195495d548f42f381/script/build_android.sh) from its matching `ThroneCore-source.zip` (GPLv3 §6): the ARMv7 link runs separately with `-debugtramp=2`, keeping the release's protocol tags.
 
 ## Disclaimer
 

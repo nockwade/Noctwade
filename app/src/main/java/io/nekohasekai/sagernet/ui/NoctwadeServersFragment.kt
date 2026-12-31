@@ -431,8 +431,8 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                         GroupRepo.setCurrent(server.groupId)
                         if (previous != server.id) {
                             DataStore.selectedProxy = server.id
-                            ProfileManager.postUpdate(previous, noTraffic = true)
-                            ProfileManager.postUpdate(server.id, noTraffic = true)
+                            ProfileManager.postUpdate(previous)
+                            ProfileManager.postUpdate(server.id)
                             if (DataStore.serviceState.canStop) SagerNet.reloadService()
                         }
                     }
@@ -587,30 +587,21 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
     private val editor =
         registerForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-        ) { result ->
-            val key =
-                io.nekohasekai.sagernet.ui.profile.ProfileSettingsActivity.EXTRA_RESTART_NEEDED
-            if (result.data?.getBooleanExtra(key, false) == true) needReload()
+        ) {
             if (binding != null) loadGroups()
         }
 
     /** The same profile editor as in Throne's own server list. */
     private fun editServer(server: ServerListItem.Server) {
         viewLifecycleOwner.lifecycleScope.launch {
-            val (profile, group) =
-                withContext(Dispatchers.IO) {
-                    ProfileManager.getProfile(server.id) to GroupRepo.get(server.groupId)
-                }
-            profile ?: return@launch
-            editor.launch(
-                profile.profileSettingsIntent(requireContext(), group?.isSubscription == true)
-            )
+            val profile = withContext(Dispatchers.IO) { ProfileManager.getProfile(server.id) } ?: return@launch
+            editor.launch(profile.profileSettingsIntent(requireContext()))
         }
     }
 
     private fun refreshGroup(id: Long) {
         if (id !in SubscriptionClient.states.value)
-            SubscriptionClient.refreshGroup(id, showDiff = false)
+            SubscriptionClient.refreshGroup(id)
     }
 
     private fun showGroupActions(group: ServerListItem.Group, anchor: View) {

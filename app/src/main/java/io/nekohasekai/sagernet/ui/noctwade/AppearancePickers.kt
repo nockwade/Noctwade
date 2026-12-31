@@ -92,14 +92,11 @@ internal object AppearancePickers {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 20), dp(context, 20), dp(context, 20), dp(context, 12))
             background =
-                GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(NoctwadeTheme.gradientStart(context), NoctwadeTheme.gradientEnd(context)),
-                    )
-                    .apply {
-                        cornerRadius = dp(context, 28).toFloat()
-                        setStroke(dp(context, 1), NoctwadeTheme.stroke(context))
-                    }
+                GradientDrawable().apply {
+                    setColor(NoctwadeTheme.surfaceHigh(context))
+                    cornerRadius = dp(context, 28).toFloat()
+                    setStroke(dp(context, 1), NoctwadeTheme.stroke(context))
+                }
         }
 
     private fun title(context: Context, text: Int) =

@@ -73,7 +73,7 @@ class ThrBackupTest {
         val db = temp.newFile("snapshot.db").apply { writeBytes(sqliteHeader) }
         val out = ByteArrayOutputStream()
         val meta = JsonObject().apply { this["platform"] = "android" }
-        ThrBackup.write(out, meta, mapOf(ThrBackup.DATABASE to ThrBackup.Payload.FromFile(db)))
+        ThrBackup.write(out, meta, db)
         val expected = ByteArrayOutputStream().apply {
             write(byteArrayOf(0x54, 0x48, 0x52, 0x4E, 0x02, 0x00, 0x00, 0x00))
             write(qstring("{\"platform\":\"android\"}"))
@@ -86,17 +86,14 @@ class ThrBackupTest {
     }
 
     @Test
-    fun roundTripKeepsEntriesInQMapOrder() {
+    fun roundTripStreamsDatabaseAndReadsLegacyEntries() {
         val db = temp.newFile("snapshot.db").apply { writeBytes(sqliteHeader + ByteArray(70_000) { it.toByte() }) }
         val parts = ThrBackup.Parts(profiles = true, settings = true)
         val meta = ThrBackup.androidMeta(parts, "1.0", "device-id", "Pixel")
         // UTF-16 order puts the surrogate pair (0xD83D) before U+FFFD, code point order would not.
         val keys = listOf("icons/�.png", "icons/😀.png", "about.txt")
-        val files = LinkedHashMap<String, ThrBackup.Payload>()
-        files[ThrBackup.DATABASE] = ThrBackup.Payload.FromFile(db)
-        keys.forEachIndexed { i, key -> files[key] = ThrBackup.Payload.Bytes(byteArrayOf(i.toByte())) }
         val out = ByteArrayOutputStream()
-        ThrBackup.write(out, meta, files)
+        ThrBackup.write(out, meta, db)
 
         val (contents, database) = read(out.toByteArray())
         assertEquals(2, contents.formatVersion)
@@ -104,13 +101,14 @@ class ThrBackupTest {
         assertEquals(meta.toCompact(), contents.meta.toCompact())
         assertTrue(contents.isAndroid)
         assertEquals("Pixel", contents.deviceName)
-        assertEquals(setOf(ThrBackup.DATABASE) + keys, contents.keys)
+        assertEquals(setOf(ThrBackup.DATABASE), contents.keys)
         assertEquals(ThrBackup.Parts(profiles = true, settings = true), contents.parts)
 
-        val written = out.toByteArray()
-        val order = listOf("about.txt", ThrBackup.DATABASE, "icons/😀.png", "icons/�.png")
-        val positions = order.map { key -> indexOf(written, qstring(key)) }
-        assertEquals(positions.sorted(), positions)
+        val legacy = container(2, meta.toCompact(), ThrBackup.DATABASE to db.readBytes(),
+            *keys.mapIndexed { i, key -> key to byteArrayOf(i.toByte()) }.toTypedArray())
+        val (old, bytes) = read(legacy)
+        assertEquals(setOf(ThrBackup.DATABASE) + keys, old.keys)
+        assertArrayEquals(db.readBytes(), bytes)
     }
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
@@ -192,7 +190,7 @@ class ThrBackupTest {
             "icons/Tun.png" to png,
         )
         val desktopV1 = container(1, null, ThrBackup.DATABASE to sqliteHeader, "icons/Tun.png" to png)
-        val databaseParts = BackupRestore.Choice(profiles = true, routes = true, settings = true)
+        val databaseParts = ThrBackup.Parts(profiles = true, routes = true, settings = true)
         for ((bytes, icons) in listOf(
             oldAndroid to setOf("android/custom_icon/icon.png", "android/custom_icon/tile.png"),
             desktop to setOf("icons/Proxy.png", "icons/Tun.png"),

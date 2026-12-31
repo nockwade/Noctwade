@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 
 class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
     private var binding: LayoutNoctwadeHomeBinding? = null
+    internal var playIntro = false
     private var profileJob: Job? = null
     private var selected: ProxyEntity? = null
     private var selectedGroupId = 0L
@@ -44,7 +45,7 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
     private val main
         get() = activity as? MainActivity
 
-    /** "Hide the interface": only the wallpaper, the character and her box stay. */
+    /** Compact mode keeps the connection status even without a dialogue. */
     private var focus: io.nekohasekai.sagernet.ui.noctwade.HomeFocus? = null
     private var focusBack: OnBackPressedCallback? = null
 
@@ -98,7 +99,7 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
         ui.homeQuota.quotaRefresh.setOnClickListener {
             val id = selectedGroupId
             if (id > 0 && id !in io.nekohasekai.sagernet.group.SubscriptionClient.states.value)
-                io.nekohasekai.sagernet.group.SubscriptionClient.refreshGroup(id, showDiff = false)
+                io.nekohasekai.sagernet.group.SubscriptionClient.refreshGroup(id)
         }
         listOf(ui.homeServer, ui.homeQuota.root, ui.homeHeader.headerAdd)
             .forEach(NoctwadeMotion::press)
@@ -123,7 +124,10 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                     )
                     .apply { attach(savedInstanceState == null) }
             }
-        if (home == null) characterDialogue = false
+        if (home == null) {
+            characterDialogue = false
+            readableStatus(ui)
+        }
         character = home
         ui.homePower.spinnable = true
         setupFocus(ui)
@@ -151,7 +155,8 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                 }
             }
         }
-        if (savedInstanceState == null && NoctwadeMotion.enabled(requireContext())) {
+        if (playIntro && savedInstanceState == null && NoctwadeMotion.enabled(requireContext())) {
+            playIntro = false
             val parts =
                 listOf(
                     ui.homeHeader.root,
@@ -171,9 +176,10 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
             // Start once the first frame is on screen: during the first, busiest frames the motion used to stutter.
             view.doOnPreDraw {
                 view.postOnAnimation {
-                    if (binding == null) return@postOnAnimation
+                    if (binding !== ui) return@postOnAnimation
                     ui.homeBackdrop.animate().alpha(1f).setDuration(520L).setInterpolator(NoctwadeMotion.soft).start()
                     parts.forEachIndexed { index, child ->
+                        if (focus?.hidden == true && (child == ui.homeServer || child == ui.homeQuota.root)) return@forEachIndexed
                         child
                             .animate()
                             .alpha(1f)
@@ -222,7 +228,7 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                 val home = character
                 if (home != null && characterDialogue) home.setTimer(text)
                 else {
-                    ui.homeTimer.isVisible = text != null && focus?.hidden != true
+                    ui.homeTimer.isVisible = text != null
                     if (text != null) ui.homeTimer.text = text
                 }
                 if (elapsed != null && isResumed)
@@ -266,7 +272,7 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
         refreshProfile()
     }
 
-    /** The top-bar button: hides everything but the wallpaper, the character and her dialogue box, and back. */
+    /** The top-bar button toggles compact mode. */
     private fun setupFocus(ui: LayoutNoctwadeHomeBinding) {
         val context = requireContext()
         val button = ui.homeHeader.headerFocus
@@ -293,17 +299,9 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
             setImageResource(if (hide) R.drawable.nw_eye else R.drawable.nw_focus)
             contentDescription = getString(if (hide) R.string.nw_focus_show else R.string.nw_focus_hide)
         }
-        // The button slides into the corner where the + button was (that one is hidden too) and back.
-        val corner = if (hide) (ui.homeHeader.headerAdd.left - ui.homeHeader.headerFocus.left).toFloat() else 0f
-        if (motion) {
-            ui.homeHeader.headerFocus.animate().translationX(corner).setDuration(520L).setInterpolator(NoctwadeMotion.soft).start()
-        } else {
-            ui.homeHeader.headerFocus.animate().cancel()
-            ui.homeHeader.headerFocus.translationX = corner
-        }
+        // Keep the toggle anchored. Moving it across the fading add button used to overlap both targets.
         character?.zoom(hide, motion, ui.homePower)
-        // The timer and the hint decide for themselves whether to show once the interface is back.
-        if (!hide) renderState(DataStore.serviceState)
+        if (!characterDialogue) renderState(DataStore.serviceState)
     }
 
     /**
@@ -342,10 +340,10 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
         }
     }
 
-    /** "Tap to connect" is implied by the button itself, so the idle line stays hidden. */
+    /** In compact mode the idle hint replaces the context normally provided by the cards. */
     private fun setSubtitle(ui: LayoutNoctwadeHomeBinding, text: Int) {
         ui.homeSubtitle.setText(text)
-        ui.homeSubtitle.isVisible = text != R.string.nw_tap_connect && focus?.hidden != true
+        ui.homeSubtitle.isVisible = text != R.string.nw_tap_connect || focus?.hidden == true
     }
 
     // No transfer card on Home; MainActivity can continue forwarding service samples.
@@ -369,10 +367,14 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                             val profile = ProfileManager.getProfile(id)
                             val group =
                                 if (profile != null) GroupRepo.get(profile.groupId)
-                                else GroupRepo.current()
+                                else GroupRepo.get(GroupRepo.currentId())
                             HomeProfile(
                                 profile,
-                                profile?.displayName().orEmpty(),
+                                profile?.let {
+                                    io.nekohasekai.sagernet.ui.noctwade.ServerPresentation.title(
+                                        it.name?.takeIf(String::isNotBlank) ?: it.displayName()
+                                    )
+                                }.orEmpty(),
                                 group?.displayName().orEmpty(),
                                 profile
                                     ?.let {

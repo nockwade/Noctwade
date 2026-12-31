@@ -30,6 +30,7 @@
     <string name="nw_packs_delete">Delete pack \"%1$s\"?</string>
     <string name="nw_packs_counts">%1$d backgrounds · %2$d characters · %3$d halos</string>
     <string name="nw_gallery_failed">Could not open the image</string>
+    <string name="nw_theme_lake">Moonlake</string>
     <string name="nw_theme_p_sky">Sky</string>
     <string name="nw_theme_p_sakura">Sakura</string>
     <string name="nw_theme_p_lavender">Lavender</string>

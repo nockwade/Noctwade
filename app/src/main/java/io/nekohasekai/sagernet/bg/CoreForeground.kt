@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.utils.noctwadeNotification
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
@@ -129,8 +130,7 @@ object CoreForeground {
 
     private fun content(): Notification {
         val reason = displayed()
-        return contents[reason] ?: NotificationCompat.Builder(app, CHANNEL)
-            .setSmallIcon(R.drawable.nw_notification)
+        return contents[reason] ?: noctwadeNotification(app, CHANNEL)
             .setContentTitle(app.getString(R.string.app_name))
             .setContentText(
                 app.getString(

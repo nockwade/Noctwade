@@ -13,6 +13,9 @@ internal object NoctwadePreferenceStyle {
     fun rows(group: PreferenceGroup) {
         for (i in 0 until group.preferenceCount) {
             val p = group.getPreference(i)
+            if (p !is PreferenceGroup && p.widgetLayoutResource == 0 && p.isSelectable) {
+                p.widgetLayoutResource = R.layout.nw_preference_chevron
+            }
             if (p is PreferenceGroup) {
                 if (p is PreferenceCategory) p.layoutResource = R.layout.layout_noctwade_category
                 rows(p)
@@ -29,6 +32,9 @@ internal object NoctwadePreferenceStyle {
     fun routeRows(group: PreferenceGroup) {
         for (i in 0 until group.preferenceCount) {
             val p = group.getPreference(i)
+            if (p !is PreferenceGroup && p.widgetLayoutResource == 0 && p.isSelectable) {
+                p.widgetLayoutResource = R.layout.nw_preference_chevron
+            }
             if (p is PreferenceGroup) {
                 if (p is PreferenceCategory) p.layoutResource = R.layout.layout_noctwade_category
                 routeRows(p)
@@ -48,7 +54,7 @@ internal object NoctwadePreferenceStyle {
         val context = list.context
         val d = context.resources.displayMetrics.density
         fun spacing(width: Int) {
-            val gutter = maxOf((24 * d).toInt(), (width - (600 * d).toInt()) / 2)
+            val gutter = maxOf((16 * d).toInt(), (width - (600 * d).toInt()) / 2)
             list.updateBasePadding(
                 start = gutter,
                 top = (6 * d).toInt(),

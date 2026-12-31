@@ -2,6 +2,7 @@ package io.nekohasekai.sagernet.bg
 
 import androidx.core.app.NotificationCompat
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.utils.noctwadeNotification
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
@@ -49,8 +50,7 @@ object CoreDiagnostics {
 
     fun stop() = Mobile.stopDiagnostics()
 
-    private fun notification() = NotificationCompat.Builder(app, CoreForeground.CHANNEL)
-        .setSmallIcon(R.drawable.nw_notification)
+    private fun notification() = noctwadeNotification(app, CoreForeground.CHANNEL)
         .setContentTitle(app.getString(R.string.app_name))
         .setContentText(app.getString(R.string.diagnostics_notification))
         .setProgress(0, 0, true)

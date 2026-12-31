@@ -6,9 +6,10 @@ import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.runOnIoDispatcher
+import io.nekohasekai.sagernet.route.RouteDns
 import io.nekohasekai.sagernet.route.RouteProfile
 import io.nekohasekai.sagernet.route.RuleSetCatalog
-import java.io.File
+import java.io.IOException
 import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -32,6 +33,12 @@ object RouteManager {
     fun get(id: Long): RouteProfile? = SagerDatabase.instance.runInTransaction(Callable {
         dao.getProfile(id)?.toModel(dao.rulesOf(id))
     })
+
+    /**
+     * GetCustomDns (RoutesRepo.cpp): the profile's ActiveDns without loading its rules; null when it follows the
+     * global DNS settings or does not exist.
+     */
+    fun customDns(id: Long): RouteDns? = RouteProfileEntity.dnsFromJson(dao.customDnsJson(id))
 
     /**
      * The profile named by current_route_id, else the first profile Android can use (a new Default one when only raw
@@ -147,7 +154,6 @@ object RouteManager {
      * update keeps the profile's place, an insert puts it last (RoutesRepo::Save).
      */
     fun save(p: RouteProfile): Long {
-        p.rules.forEach { it.normalizeActionOptions() }
         SagerDatabase.instance.runInTransaction {
             val entity = RouteProfileEntity.of(p)
             val stored = if (p.id > 0L) dao.displayOrderOf(p.id) else null
@@ -161,28 +167,21 @@ object RouteManager {
                 if (p.id <= 0L) p.id = id
             }
             dao.deleteRules(p.id)
-            if (p.rules.isNotEmpty()) {
-                dao.insertRules(p.rules.mapIndexed { index, rule -> RouteRuleEntity.of(p.id, index, rule) })
-            }
+            if (p.rules.isNotEmpty()) dao.insertRules(storedRules(p))
         }
         return p.id
     }
 
-    /**
-     * Saves [updated] only while the stored profile is still [original] (a profile as stored, e.g. from [get]); false
-     * when it was edited or deleted meanwhile, so that change wins.
-     */
-    fun saveIfUnchanged(original: RouteProfile, updated: RouteProfile): Boolean =
-        SagerDatabase.instance.runInTransaction(Callable {
-            val stored = get(original.id) ?: return@Callable false
-            if (storedForm(stored) != storedForm(original)) return@Callable false
-            save(updated)
-            true
-        })
+    private fun storedRules(p: RouteProfile): List<RouteRuleEntity> = p.rules.mapIndexed { index, rule -> RouteRuleEntity.of(p.id, index, rule) }
 
-    /** The rows [save] writes for [p], to compare two profiles as stored. */
-    private fun storedForm(p: RouteProfile): Pair<RouteProfileEntity, List<RouteRuleEntity>> =
-        RouteProfileEntity.of(p) to p.rules.mapIndexed { index, rule -> RouteRuleEntity.of(p.id, index, rule) }
+    /** RouteProfile::SameRouting: whether two versions of a profile give the same routing, whatever their name or source. */
+    fun sameRouting(a: RouteProfile, b: RouteProfile): Boolean = a.default_outbound_id == b.default_outbound_id &&
+        a.is_raw == b.is_raw && a.raw_route == b.raw_route && a.activeDns() == b.activeDns() &&
+        a.endpointIds == b.endpointIds && a.innerHopEndpointIds.toSet() == b.innerHopEndpointIds.toSet() && builtRules(a) == builtRules(b)
+
+    // Older desktop versions stored a route to block or dns_out as the reject or hijack-dns rule it is built as.
+    private fun builtRules(p: RouteProfile): List<RouteRuleEntity> =
+        storedRules(p).onEachIndexed { index, row -> row.action = p.rules[index].effectiveAction() }
 
     /**
      * Refuses to delete the last profile; deleting the current one makes the first remaining profile current. Groups
@@ -278,40 +277,27 @@ object RouteManager {
     @Volatile
     private var catalogCache: Pair<Long, RuleSetCatalog>? = null
 
-    /** The rule-set list: the runtime copy of srslist.h, else the bundled asset, else empty; cached per source. */
+    /**
+     * The rule-set list: the downloaded copy of srslist.h and what only the bundled one has, since an app update can
+     * bring a newer list than the copy. Cached until the copy changes.
+     */
     fun catalog(): RuleSetCatalog {
         val file = RouteRepo.srsListFile()
-        val stamp = if (file.isFile) file.lastModified() else ASSET_STAMP
+        val stamp = file.lastModified()
         catalogCache?.let { if (it.first == stamp) return it.second }
-        var catalog = if (stamp != ASSET_STAMP) readCatalog(file) else null
-        if (catalog == null || catalog.size == 0) {
-            catalog = RouteRepo.readAsset(RouteRepo.SRS_LIST)?.let { RuleSetCatalog.parseSrsList(it) }
-                ?: RuleSetCatalog(emptyList())
+        val downloaded = try {
+            if (stamp == 0L) "" else file.readText()
+        } catch (e: IOException) {
+            Logs.w("read ${file.name}", e)
+            ""
         }
-        val resolved = requireNotNull(catalog)
-        // Bundled snapshots only add names the list lacks (oisd, torrent, whitelist); the rest keep their live URL.
-        catalog =
-            RuleSetCatalog(
-                resolved.names().map { it to resolved.urlOf(it)!! } +
-                    io.nekohasekai.sagernet.route.RuleSets.bundledFiles.keys
-                        .filter { resolved.urlOf(it) == null }
-                        .map { tag -> tag to "bundled:$tag" }
-            )
-        catalogCache = stamp to catalog
-        return catalog
-    }
-
-    fun invalidateCatalog() {
-        catalogCache = null
-    }
-
-    private const val ASSET_STAMP = -1L
-
-    private fun readCatalog(file: File): RuleSetCatalog? = try {
-        RuleSetCatalog.parseSrsList(file.readText())
-    } catch (e: Exception) {
-        Logs.w("read ${file.name}", e)
-        null
+        val bundled = RouteRepo.readAsset(RouteRepo.SRS_LIST).orEmpty()
+        val resolved = RuleSetCatalog.parseSrsList(downloaded + bundled)
+        return RuleSetCatalog(
+            resolved.names().map { it to resolved.urlOf(it)!! } +
+                io.nekohasekai.sagernet.route.RuleSets.bundledFiles.keys
+                    .filter { resolved.urlOf(it) == null }.map { tag -> tag to "bundled:$tag" }
+        ).also { catalogCache = stamp to it }
     }
 
     private fun load(): List<RouteProfile> = SagerDatabase.instance.runInTransaction(Callable {

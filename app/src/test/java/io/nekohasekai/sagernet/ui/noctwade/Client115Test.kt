@@ -164,7 +164,18 @@ class Client115Test {
     }
 
     @Test
-    fun notificationIconContainsTheWhiteLogoSilhouette() {
+    fun notificationUsesOneMaskWithoutDuplicateThumbnail() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val card = io.nekohasekai.sagernet.utils.noctwadeNotification(app, "vpn-test")
+            .setContentTitle("Noctwade")
+            .build()
+        assertEquals(R.drawable.nw_lake_status, card.smallIcon.resId)
+        assertNull(card.getLargeIcon())
+        assertEquals(R.mipmap.ic_moonlake, app.applicationInfo.icon)
+    }
+
+    @Test
+    fun quickTileContainsTheWhiteLogoSilhouette() {
         val controller = Robolectric.buildActivity(Host::class.java).setup()
         val a = controller.get()
         val parser = a.resources.getXml(R.drawable.nw_notification)
@@ -191,7 +202,7 @@ class Client115Test {
             }
         }
         parser.close()
-        assertTrue("Notification mask must include the crescent and the star", paths >= 2)
+        assertTrue("Moonlake mask must include the crescent, star and reflection", paths >= 3)
         controller.pause().stop().destroy()
     }
 

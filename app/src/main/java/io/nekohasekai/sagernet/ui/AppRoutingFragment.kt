@@ -255,7 +255,7 @@ class AppRoutingFragment : Fragment() {
         val actions=android.widget.ImageButton(requireContext()).apply {
             setImageResource(R.drawable.nw_more);imageTintList=android.content.res.ColorStateList.valueOf(io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.accent(context));background=null
             contentDescription=getString(R.string.nw_routing_more)
-            setOnClickListener { anchor -> PopupMenu(requireContext(),anchor).apply { menuInflater.inflate(R.menu.per_app_proxy_menu,menu);setOnMenuItemClickListener{handleMenuItem(it)};show() } }
+            setOnClickListener { anchor -> PopupMenu(requireContext(),anchor).apply { menuInflater.inflate(R.menu.per_app_proxy_menu,menu);menu.add(R.string.block_excluded_apps).setOnMenuItemClickListener { startActivity(Intent(requireContext(), AppManagerActivity::class.java)); true };setOnMenuItemClickListener{handleMenuItem(it)};show() } }
         }
         (binding.showSystemApps.parent as android.widget.LinearLayout).addView(actions,android.widget.LinearLayout.LayoutParams((44*resources.displayMetrics.density).toInt(),(44*resources.displayMetrics.density).toInt()))
         binding.showSystemApps.setText(R.string.nw_apps_system)
@@ -362,7 +362,7 @@ class AppRoutingFragment : Fragment() {
             return
         }
         // Upstream 2.0.5: refuse text that is not a list of package names.
-        if (PackageNameInput.rejectInvalid(binding.list, packages)) return
+        if (PackageNameInput.rejectInvalid(requireActivity() as ThemedActivity, packages)) return
         if (enabled != null) binding.appsEnabled.isChecked = enabled
         if (bypass != null) binding.appsBypass.isChecked = bypass
         DataStore.individual = packages.distinct().joinToString("\n")
@@ -510,6 +510,9 @@ class AppRoutingFragment : Fragment() {
     private fun offerAccessSettings(){if(!offeredSettings && isResumed){offeredSettings=true;access.explainSettings()}}
     override fun onResume(){
         super.onResume()
+        binding.appsEnabled.isChecked = DataStore.proxyApps
+        binding.appsBypass.isChecked = DataStore.bypass
+        selectionLoaded = false
         if(!requestedAccess){requestedAccess=true;if(!access.requestIfNeeded())loadApps()}else loadApps()
     }
     override fun onPause(){

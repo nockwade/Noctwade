@@ -16,7 +16,8 @@ import org.robolectric.annotation.Config
 class Themes117Test {
     @Test
     fun presetsAndSwatchesAreConsistent() {
-        assertEquals(12, NoctwadeTheme.palettes.size)
+        assertEquals(13, NoctwadeTheme.palettes.size)
+        assertEquals(NoctwadeTheme.LAKE, NoctwadeTheme.keys.first())
         assertEquals(NoctwadeTheme.keys.size, NoctwadeTheme.keys.toSet().size)
         assertEquals(Swatches.HUES * Swatches.TONES, Swatches.READY)
         assertTrue("the fine grid for the full picker", Swatches.colors.size > Swatches.READY * 10)

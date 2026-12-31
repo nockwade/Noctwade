@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    <Preference
+        app:icon="@drawable/ic_baseline_info_24"
+        app:isPreferenceVisible="false"
+        app:key="dnsRouteOverride"
+        app:persistent="false"
+        app:selectable="false" />
     <PreferenceCategory
         app:key="dnsServers"
         app:title="@string/cag_dns_servers">
@@ -30,8 +36,7 @@
             app:entries="@array/dns_final_out_entries"
             app:entryValues="@array/dns_final_out_values"
             app:key="dns_final_out"
-            app:title="@string/dns_final_out"
-            app:useSimpleSummaryProvider="true" />
+            app:title="@string/dns_final_out" />
     </PreferenceCategory>
 
     <PreferenceCategory

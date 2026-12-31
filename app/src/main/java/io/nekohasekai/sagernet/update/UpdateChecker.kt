@@ -5,11 +5,13 @@ import android.os.Build
 import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.SubTlsVersion
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.USER_AGENT
-import io.nekohasekai.sagernet.ktx.appRequestsViaProxy
-import io.nekohasekai.sagernet.ktx.newHttpClient
+import io.nekohasekai.sagernet.ktx.appHttpClient
+import io.nekohasekai.sagernet.ktx.readCapped
 import io.nekohasekai.sagernet.ktx.readableMessage
+import io.nekohasekai.sagernet.ktx.requestRoute
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,8 +37,8 @@ object UpdateChecker {
     /** Preferred first; releases up to 2.0.4 only carry the old name. */
     private val MANIFESTS = listOf("noctwade-update.json", "throne-update.json")
     private const val MAX_MANIFESTS = 5
-    private const val MAX_MANIFEST_BYTES = 256 * 1024
-    private const val MAX_CHANGELOG_BYTES = 1024 * 1024
+    private const val MAX_MANIFEST_BYTES = 256L * 1024
+    private const val MAX_CHANGELOG_BYTES = 1024L * 1024
 
     class Asset(val name: String, val size: Long, val url: String)
 
@@ -75,7 +77,7 @@ object UpdateChecker {
 
     // Always verified TLS, unlike net_insecure: the downloaded APK is trusted on this channel's word.
     fun httpClient(timeoutSeconds: Long = 30): OkHttpClient =
-        newHttpClient(viaProxy = appRequestsViaProxy(), allowInsecure = false, timeoutSeconds = timeoutSeconds)
+        appHttpClient(requestRoute(), timeoutSeconds, insecure = false, tlsVersion = SubTlsVersion.AUTO)
 
     /** [withNotes]: also fetch the release notes, which only the updater UI shows. */
     fun check(context: Context, withNotes: Boolean = false): Result = try {
@@ -249,15 +251,6 @@ object UpdateChecker {
         }
     }
 
-    private fun readLimited(input: InputStream, max: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-            val n = input.read(buffer)
-            if (n < 0) break
-            out.write(buffer, 0, n)
-            if (out.size() > max) throw IOException("response larger than $max bytes")
-        }
-        return out.toByteArray()
-    }
+    private fun readLimited(input: InputStream, max: Long): ByteArray =
+        input.readCapped(max) ?: throw IOException("response larger than $max bytes")
 }

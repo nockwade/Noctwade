@@ -322,6 +322,33 @@ class AppearanceTest {
         }
     }
 
+    @Test
+    fun compactWithoutDialogueKeepsStatusAndSession() {
+        NoctwadeTheme.prefs(app).edit().clear().putBoolean("animations", false).commit()
+        val controller = Robolectric.buildActivity(DesignScreensTest.Host::class.java).setup()
+        val a = controller.get()
+        val ui = home(a, BaseService.State.Connected)
+        ui.homeSubtitle.setText(R.string.nw_secure)
+        ui.homeSubtitle.visibility = View.VISIBLE
+        val focus = HomeFocus(ui, { null }, listOf(ui.homePower))
+        repeat(2) {
+            assertTrue(focus.set(true, false))
+            for (line in listOf(ui.homeStatus, ui.homeSubtitle, ui.homeTimer)) {
+                assertEquals(line.text.toString(), View.VISIBLE, line.visibility)
+                assertTrue(line.text.isNotBlank())
+                assertEquals(1f, line.alpha, 0f)
+            }
+            assertEquals(View.INVISIBLE, ui.homeServer.visibility)
+            if (out != null && it == 0) { settle(); save(a, "lake-compact") }
+            assertTrue(focus.set(false, false))
+            assertEquals(View.VISIBLE, ui.homeServer.visibility)
+            assertEquals(1f, ui.homeServer.alpha, 0f)
+            assertFalse(ui.homeScroll.clipToPadding)
+        }
+        if (out != null) { settle(); save(a, "lake-restored") }
+        controller.pause().stop().destroy()
+    }
+
     /** "Hide the interface": everything but the character, her box and the button goes invisible, and comes back as it was. */
     @Test
     fun focusModeKeepsOnlyTheCharacterHerBoxAndTheButton() {

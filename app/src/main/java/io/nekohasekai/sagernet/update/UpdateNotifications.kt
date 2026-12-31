@@ -11,6 +11,7 @@ import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.utils.noctwadeNotification
 
 /** The update channel: "available" (daily check), download progress, install prompt and failures. */
 @SuppressLint("MissingPermission")
@@ -32,7 +33,7 @@ object UpdateNotifications {
 
     private fun builder(context: Context): NotificationCompat.Builder {
         ensureChannel(context)
-        return NotificationCompat.Builder(context, CHANNEL)
+        return noctwadeNotification(context, CHANNEL)
             .setContentIntent(activityIntent(context))
             .setOnlyAlertOnce(true)
     }
@@ -54,7 +55,6 @@ object UpdateNotifications {
 
     fun available(context: Context, offer: UpdateChecker.Offer) {
         val builder = builder(context)
-            .setSmallIcon(R.drawable.ic_baseline_update_24)
             .setContentTitle(context.getString(R.string.update_notification_available, offer.versionName))
             .setContentText(context.getString(R.string.update_notification_available_text))
             .setAutoCancel(true)
@@ -71,7 +71,6 @@ object UpdateNotifications {
         val percent = if (total > 0) (done * 100 / total).toInt() else 0
         post(
             context, ID_PROGRESS, builder(context)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle(context.getString(R.string.update_downloading_x, offer.versionName))
                 .setContentText(
                     context.getString(
@@ -94,7 +93,6 @@ object UpdateNotifications {
         )
         post(
             context, ID_PROGRESS, builder(context)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle(context.getString(R.string.update_notification_ready))
                 .setContentText(context.getString(R.string.update_notification_tap_install))
                 .setContentIntent(tap)
@@ -105,7 +103,6 @@ object UpdateNotifications {
     fun failed(context: Context, message: String) {
         post(
             context, ID_PROGRESS, builder(context)
-                .setSmallIcon(R.drawable.ic_baseline_update_24)
                 .setContentTitle(context.getString(R.string.update_failed))
                 .setContentText(message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))
@@ -114,6 +111,12 @@ object UpdateNotifications {
     }
 
     fun cancelProgress(context: Context) = NotificationManagerCompat.from(context).cancel(ID_PROGRESS)
+
+    /** A download ends with its process, its ongoing notification does not. */
+    fun cancelLeftover(context: Context) {
+        val manager = NotificationManagerCompat.from(context)
+        runCatching { if (manager.activeNotifications.any { it.id == ID_PROGRESS && it.isOngoing }) manager.cancel(ID_PROGRESS) }
+    }
 
     fun cancelAvailable(context: Context) = NotificationManagerCompat.from(context).cancel(ID_AVAILABLE)
 }

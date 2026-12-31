@@ -21,8 +21,11 @@ internal object NoctwadeTheme {
 
     private fun swatch(hue: Int, tone: Int) = hue * Swatches.TONES + tone
 
+    const val LAKE = "lake"
+
     val presets =
         listOf(
+            Preset(LAKE, R.string.nw_theme_lake, swatch(4, 0), swatch(5, 0)),
             Preset("sky", R.string.nw_theme_p_sky, swatch(7, 1), swatch(0, 0)),
             Preset("sakura", R.string.nw_theme_p_sakura, swatch(0, 1), swatch(10, 0)),
             Preset("lavender", R.string.nw_theme_p_lavender, swatch(10, 1), swatch(7, 0)),
@@ -74,7 +77,8 @@ internal object NoctwadeTheme {
             ?: prefs(context).getInt("second_swatch", presets.first().second).takeIf(Swatches::valid)
             ?: presets.first().second
 
-    fun mode(context: Context) = prefs(context).getString("mode", MODE_SYSTEM) ?: MODE_SYSTEM
+    fun mode(context: Context) = prefs(context).getString("mode", null)
+        ?: if (palette(context) == LAKE) MODE_DARK else MODE_SYSTEM
 
     /** Light/dark forced by the user, or null to follow the system. */
     fun forcedNight(context: Context): Boolean? =
@@ -95,7 +99,8 @@ internal object NoctwadeTheme {
         (android.content.res.Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-    fun backgroundKey(context: Context) = prefs(context).getString("background", BG_GRADIENT) ?: BG_GRADIENT
+    fun backgroundKey(context: Context) = prefs(context).getString("background", null)
+        ?: if (palette(context) == LAKE) LAKE else BG_GRADIENT
 
     fun galleryFile(context: Context) = File(context.filesDir, "backgrounds/gallery.jpg")
 
@@ -117,7 +122,7 @@ internal object NoctwadeTheme {
         return Backdrop.Gradient(
             colors
                 .map { c ->
-                    if (light(context)) ColorUtils.blendARGB(c, Color.WHITE, .5f) else ColorUtils.blendARGB(c, bg, .6f)
+                    ColorUtils.blendARGB(bg, c, if (light(context)) .28f else .22f)
                 }
                 .toIntArray(),
             angle,
@@ -178,6 +183,8 @@ internal object NoctwadeTheme {
         }.take(MAX_SAVED)
 
     sealed class Backdrop {
+        object Lake : Backdrop()
+
         class Gradient(val colors: IntArray, val angle: Int) : Backdrop()
 
         class Picture(val file: File, val fit: ThemePacks.Fit, val dim: Float) : Backdrop()
@@ -194,14 +201,15 @@ internal object NoctwadeTheme {
     /** The theme's own soft gradient: the default background. */
     fun defaultGradient(context: Context): Backdrop.Gradient {
         val bg = background(context)
-        val strong = if (light(context)) .16f else .24f
+        val strong = if (light(context)) .12f else .17f
         return Backdrop.Gradient(
             intArrayOf(
-                ColorUtils.blendARGB(bg, accent(context), strong),
                 bg,
-                ColorUtils.blendARGB(bg, secondaryAccent(context), strong * .8f),
+                ColorUtils.blendARGB(bg, accent(context), strong * .55f),
+                ColorUtils.blendARGB(bg, secondaryAccent(context), strong),
+                ColorUtils.blendARGB(bg, secondaryAccent(context), strong * .25f),
             ),
-            135,
+            90,
         )
     }
 
@@ -209,6 +217,7 @@ internal object NoctwadeTheme {
     fun backdrop(context: Context, key: String = backgroundKey(context)): Backdrop {
         val night = night(context)
         return when {
+            key == LAKE -> Backdrop.Lake
             key == BG_GALLERY ->
                 galleryFile(context).takeIf { it.isFile }?.let {
                     Backdrop.Picture(it, ThemePacks.Fit.COVER, if (night) .38f else 0f)
@@ -255,6 +264,9 @@ internal object NoctwadeTheme {
         val second = secondSwatch(context)
         context.theme.applyStyle(if (night) Swatches.dark[accent] else Swatches.light[accent], true)
         context.theme.applyStyle(if (night) Swatches.secondDark[second] else Swatches.secondLight[second], true)
+        if (palette(context) == LAKE) {
+            context.theme.applyStyle(if (night) R.style.NwLakeDark else R.style.NwLakeLight, true)
+        }
         // Soft, unhurried motion and lighter dialogs.
         context.theme.applyStyle(R.style.ThemeOverlay_Noctwade_SoftStyle, true)
     }
@@ -285,9 +297,9 @@ internal object NoctwadeTheme {
     /** Light palette: dark system bar icons, light scrims. */
     fun light(context: Context) = ColorUtils.calculateLuminance(background(context)) > .5
 
-    fun gradientStart(context: Context) = color(context, R.attr.nwGradientStart, surface(context))
+    fun gradientStart(context: Context) = surfaceHigh(context)
 
-    fun gradientEnd(context: Context) = color(context, R.attr.nwGradientEnd, surface(context))
+    fun gradientEnd(context: Context) = surface(context)
 
     fun secondaryAccent(context: Context) =
         color(context, R.attr.nwAccentSecondary, accent(context))
@@ -318,12 +330,5 @@ internal object NoctwadeTheme {
 
     /** Opaque and image-free; background artwork stays on Home/Servers only. */
     fun menuGradient(context: Context) =
-        GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                ColorUtils.blendARGB(background(context), gradientStart(context), .22f),
-                background(context),
-                ColorUtils.blendARGB(background(context), gradientEnd(context), .12f),
-            ),
-        )
+        GradientDrawable().apply { setColor(background(context)) }
 }

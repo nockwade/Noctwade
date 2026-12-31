@@ -1,0 +1,34 @@
+<resources>
+    <style name="NwLakeDark" parent="">
+        <item name="nwBackground">#0F1415</item>
+        <item name="nwSurface">#16211F</item>
+        <item name="nwSurfaceHigh">#1D2C28</item>
+        <item name="nwStroke">#374B42</item>
+        <item name="nwSelected">#283E32</item>
+        <item name="nwGradientStart">#20332B</item>
+        <item name="nwGradientEnd">#16241F</item>
+        <item name="nwAccentSecondary">#92D4BD</item>
+        <item name="nwText">#F1F6EC</item>
+        <item name="nwMuted">#B6C9BF</item>
+        <item name="nwAccent">#C3F79E</item>
+        <item name="nwRipple">#26C3F79E</item>
+        <item name="nwGlassStart">#ED1C2D27</item>
+        <item name="nwGlassEnd">#ED172520</item>
+    </style>
+    <style name="NwLakeLight" parent="">
+        <item name="nwBackground">#EDF4EB</item>
+        <item name="nwSurface">#F8FCF6</item>
+        <item name="nwSurfaceHigh">#FFFFFF</item>
+        <item name="nwStroke">#C5D4C6</item>
+        <item name="nwSelected">#DDEDDC</item>
+        <item name="nwGradientStart">#FAFFF9</item>
+        <item name="nwGradientEnd">#EEF6EE</item>
+        <item name="nwAccentSecondary">#246557</item>
+        <item name="nwText">#132B23</item>
+        <item name="nwMuted">#425B51</item>
+        <item name="nwAccent">#315D29</item>
+        <item name="nwRipple">#24315D29</item>
+        <item name="nwGlassStart">#EDFBFFFA</item>
+        <item name="nwGlassEnd">#EDF2F8F0</item>
+    </style>
+</resources>

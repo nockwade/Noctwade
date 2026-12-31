@@ -35,9 +35,10 @@ class PresentationAndRoutingTest {
                 it.contains("roscomvpn-geoip/master/release/sing-box/direct.srs")
             }
         )
-        assertEquals(1, p.directSites().size)
-        assertEquals(1, p.directIps().size)
-        assertTrue(p.directSites()[0].startsWith("ruleset:category-ru-srs-"))
+        val directSites = p.routedSites().filter { it.direct }.flatMap { it.sites }
+        assertEquals(1, directSites.size)
+        assertTrue("Downloaded rule sets are not literal TUN prefixes", p.directIps().isEmpty())
+        assertTrue(directSites.single().startsWith("ruleset:category-ru-srs-"))
     }
 
     @Test

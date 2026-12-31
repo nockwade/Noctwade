@@ -31,6 +31,10 @@ interface RouteDao {
     @Query("SELECT COUNT(*) FROM route_profiles")
     fun count(): Long
 
+    /** The profile's dns_json while custom_dns is on; null when it is off or the profile does not exist. */
+    @Query("SELECT dns_json FROM route_profiles WHERE id = :id AND custom_dns != 0")
+    fun customDnsJson(id: Long): String?
+
     /** Whether [id] names a profile Android can build with (not raw). */
     @Query("SELECT EXISTS(SELECT 1 FROM route_profiles WHERE id = :id AND is_raw = 0)")
     fun isUsable(id: Long): Boolean
@@ -76,8 +80,4 @@ interface RouteDao {
 
     @Query("UPDATE route_profiles SET default_outbound_id = :newId WHERE default_outbound_id = :oldId")
     fun replaceDefaultOutbound(oldId: Long, newId: Long): Int
-
-    /** Every profile; their rules go by the foreign key cascade. */
-    @Query("DELETE FROM route_profiles")
-    fun reset()
 }

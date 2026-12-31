@@ -35,25 +35,15 @@ class ServersSheet : BottomSheetDialogFragment() {
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background =
-                    GradientDrawable(
-                            GradientDrawable.Orientation.TOP_BOTTOM,
-                            intArrayOf(
-                                ColorUtils.blendARGB(
-                                    NoctwadeTheme.background(context),
-                                    NoctwadeTheme.gradientStart(context),
-                                    .55f,
-                                ),
-                                NoctwadeTheme.background(context),
-                            ),
+                    GradientDrawable().apply {
+                        setColor(NoctwadeTheme.surfaceHigh(context))
+                        cornerRadii =
+                            floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+                        setStroke(
+                            dp(1).coerceAtLeast(1),
+                            ColorUtils.setAlphaComponent(NoctwadeTheme.text(context), 22),
                         )
-                        .apply {
-                            cornerRadii =
-                                floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
-                            setStroke(
-                                dp(1).coerceAtLeast(1),
-                                ColorUtils.setAlphaComponent(NoctwadeTheme.text(context), 22),
-                            )
-                        }
+                    }
             }
         // Grabber
         root.addView(

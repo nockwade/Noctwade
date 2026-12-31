@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
+import androidx.core.view.doOnPreDraw
 import androidx.recyclerview.widget.RecyclerView
 import io.nekohasekai.sagernet.widget.noctwade.NoctwadeMotion
 import java.util.WeakHashMap
@@ -56,13 +57,17 @@ internal object TileTransition {
         val from = pending.remove(owner) ?: return
         if (!NoctwadeMotion.enabled(view.context)) return
         view.alpha = 0f
-        view.post { play(view, from) }
+        view.doOnPreDraw { play(view, from) }
     }
 
     private fun play(view: View, from: Rect) {
         val at = IntArray(2)
         view.getLocationInWindow(at)
         val start = Rect(from).apply { offset(-at[0], -at[1]) }
+        if (!start.intersect(0, 0, view.width, view.height)) {
+            view.alpha = 1f
+            return
+        }
         val radius = 18 * view.resources.displayMetrics.density
         val now = Rect()
         var fraction = 0f
@@ -83,7 +88,7 @@ internal object TileTransition {
         view.outlineProvider = provider
         view.clipToOutline = true
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 420
+            duration = 290
             interpolator = NoctwadeMotion.soft
             addUpdateListener {
                 fraction = it.animatedValue as Float

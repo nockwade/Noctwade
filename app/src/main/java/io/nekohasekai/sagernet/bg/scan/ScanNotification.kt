@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.utils.noctwadeNotification
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.CoreForeground
 import io.nekohasekai.sagernet.ktx.Logs
@@ -119,8 +120,7 @@ internal object ScanNotification {
             app, 0, Intent(ACTION_STOP).setPackage(app.packageName),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val builder = NotificationCompat.Builder(app, CoreForeground.CHANNEL)
-            .setSmallIcon(R.drawable.ic_throne_tile)
+        val builder = noctwadeNotification(app, CoreForeground.CHANNEL)
             .setContentTitle(title)
             .setContentText(text.substringBefore('\n'))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

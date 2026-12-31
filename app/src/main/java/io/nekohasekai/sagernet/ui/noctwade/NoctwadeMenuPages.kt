@@ -45,6 +45,7 @@ class NoctwadeAdvancedSettingsFragment : NoctwadeMenuPage() {
                 "settingsTun",
                 "settingsPresets",
                 "settingsCore",
+                "resetSettings",
             )
         for (i in preferenceScreen.preferenceCount - 1 downTo 0) {
             val p = preferenceScreen.getPreference(i)
@@ -64,6 +65,7 @@ class NoctwadeAdvancedSettingsFragment : NoctwadeMenuPage() {
                 getString(R.string.reset_settings_message),
                 R.string.confirm_restore,
             ) {
+                if (DataStore.appLanguage.isNotEmpty()) io.nekohasekai.sagernet.utils.AppLocale.apply("")
                 DataStore.configurationStore.reset()
                 triggerFullRestart(requireContext())
             }

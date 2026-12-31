@@ -1,6 +1,16 @@
 # Changes relative to upstream / Изменения относительно оригинала
 
-Noctwade 2.1.2 (2026-12-22) is derived from [throneproj/ThroneForAndroid v2.1.2](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.1.2) (`5501bf323e0e1960a7f5b7cb31cef64b8c0e44f9`). Development started from `5653af94` (v2.0.3). Under GPLv3 §5(a) this file states that the files were modified and when.
+Noctwade 2.2.0 (2026-12-31) is derived from [throneproj/ThroneForAndroid v2.2.0](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.2.0) (`0da491bdf097a653506aa100a04385a91b1cc3b9`). Development started from `5653af94` (v2.0.3). Under GPLv3 §5(a) this file states that the files were modified and when.
+
+## 2.2.0 (2026-12-31)
+- Build 120002: use a dedicated Moonlake package icon and remove the redundant notification thumbnail.
+- Build 120001: use the Moonlake launcher bitmap as the large notification icon and its cropped monochrome mask as the small icon across all notification builders.
+- Integrated ThroneForAndroid 2.2.0 and the unmodified b029b56a core on top of the local Moonlake build. Retained Noctwade application identity, updater, themes, HWID prompt, subscription reports, favorites, group folds, local routing presets and optional tunnel hold. Kept the fork's Android toolchain and OkHttp 4 compatibility.
+- Connected manual import to the protocol registry; integrated per-route DNS and endpoint import/export, the new app picker and network actions. Adapted backup, settings and routing tests to the updated APIs.
+- Compact Home keeps status without a character dialogue; avoid replaying startup on menu return, clipping the server card and rendering redundant flags. Updated status and quick settings masks to Moonlake.
+
+## 2.1.3 (2026-12-31)
+- Added Moonlake as the default theme and launcher icon, retained the classic icon, redesigned halos, gradients and dialogs, and clarified the Kill switch summary. No profile migration.
 
 ## 2.1.2 (2026-12-22)
 - Updated the GitHub overview with original banner art, on-device screenshots with anonymized subscription details, installation and verification instructions. Consolidated the release notes under the version heading recognized by the updater.

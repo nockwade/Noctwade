@@ -1,20 +1,27 @@
 package io.nekohasekai.sagernet.ui.settings
 
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.SwitchPreference
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.DnsServerHistory
+import io.nekohasekai.sagernet.database.RouteManager
+import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.SettingValidators
 import io.nekohasekai.sagernet.database.SettingsRegistry
-import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.outbound.config.DnsServers
+import io.nekohasekai.sagernet.route.RouteDns
 import io.nekohasekai.sagernet.validation.Empty
 import io.nekohasekai.sagernet.validation.Rule
 import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.vtr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.ui.EditConfigPreference
 
 /** Routing Settings › DNS: the simple settings, predefined answers and the custom DNS object. */
@@ -37,13 +44,11 @@ class DnsSettingsFragment : SettingsScreenFragment(R.xml.settings_dns) {
         acceptServers(SettingsRegistry.REMOTE_DNS.key, DnsServerHistory::rememberRemote)
         acceptServers(SettingsRegistry.DIRECT_DNS.key, DnsServerHistory::rememberDirect)
         gateText(SettingsRegistry.CORE_BOX_UNDERLYING_DNS.key, ::localDnsProblem, invalid = R.string.invalid_dns_address)
-        reloadOn(
-            SettingsRegistry.REMOTE_DNS_DISABLE_IPV6.key, SettingsRegistry.DIRECT_DNS_DISABLE_IPV6.key,
-            SettingsRegistry.DNS_FINAL_OUT.key, SettingsRegistry.ENABLE_DNS_ROUTING.key,
-            SettingsRegistry.FAKEIP_DISABLE_IPV6.key, SettingsRegistry.DNS_USE_HOSTS.key,
-        )
         pref<EditTextPreference>(SettingsRegistry.CORE_BOX_UNDERLYING_DNS.key).summaryProvider =
             DefaultSummaryProvider("local")
+        pref<ListPreference>(SettingsRegistry.DNS_FINAL_OUT.key).summaryProvider = Preference.SummaryProvider<ListPreference> {
+            if (it.value == RouteDns.FINAL_AUTO) getString(R.string.dns_final_auto_sum) else it.entry
+        }
 
         // FakeIP Disable IPv6 only means something with FakeIP on (dialog_manage_routes.cpp:328-329).
         val fakeIpv6 = pref<SwitchPreference>(SettingsRegistry.FAKEIP_DISABLE_IPV6.key)
@@ -51,7 +56,6 @@ class DnsSettingsFragment : SettingsScreenFragment(R.xml.settings_dns) {
         fakeIpv6.isEnabled = fakedns.isChecked
         fakedns.setOnPreferenceChangeListener { _, newValue ->
             fakeIpv6.isEnabled = newValue as Boolean
-            needReload()
             true
         }
 
@@ -60,18 +64,16 @@ class DnsSettingsFragment : SettingsScreenFragment(R.xml.settings_dns) {
         rules.isEnabled = predefined.isChecked
         predefined.setOnPreferenceChangeListener { _, newValue ->
             rules.isEnabled = newValue as Boolean
-            needReload()
             true
         }
         rules.setOnPreferenceChangeListener { _, newValue ->
             val lines = SettingValidators.lines(newValue as String?)
-            if (!SettingValidators.isPredefinedDns(lines)) {
+            val valid = SettingValidators.isPredefinedDns(lines)
+            if (!valid) {
                 val bad = lines.firstOrNull { !SettingValidators.isPredefinedDns(listOf(it)) } ?: ""
                 toast(R.string.invalid_predefined_dns, bad)
-                return@setOnPreferenceChangeListener false
             }
-            needReload()
-            true
+            valid
         }
 
         // A custom DNS object replaces the whole section (dialog_manage_routes.cpp:345-351).
@@ -90,7 +92,6 @@ class DnsSettingsFragment : SettingsScreenFragment(R.xml.settings_dns) {
         sync(useObject.isChecked)
         useObject.setOnPreferenceChangeListener { _, newValue ->
             sync(newValue as Boolean)
-            needReload()
             true
         }
     }
@@ -116,6 +117,24 @@ class DnsSettingsFragment : SettingsScreenFragment(R.xml.settings_dns) {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        showRouteOverride()
+    }
+
+    /** The own DNS of the routing profile in effect replaces the servers and behaviour here (RouteDns::Current). */
+    private fun showRouteOverride() {
+        val note = findPreference<Preference>(KEY_ROUTE_OVERRIDE) ?: return
+        lifecycleScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                val id = RouteManager.activeRouteId()
+                if (RouteManager.customDns(id) == null) null else SagerDatabase.routeDao.getProfile(id)?.name
+            }
+            note.summary = name?.let { getString(R.string.dns_route_override_note, it) }
+            note.isVisible = name != null
+        }
+    }
+
     /** dns-local resolves the other servers' names, so it cannot depend on one itself. */
     private fun localDnsProblem(text: String): String {
         if (text.isEmpty()) return ""
@@ -129,6 +148,7 @@ class DnsSettingsFragment : SettingsScreenFragment(R.xml.settings_dns) {
         const val KEY_SERVERS = "dnsServers"
         const val KEY_BEHAVIOUR = "dnsBehaviour"
         const val KEY_ADVANCED = "dnsAdvanced"
+        const val KEY_ROUTE_OVERRIDE = "dnsRouteOverride"
     }
 }
 
@@ -147,7 +167,6 @@ class DnsAdvancedSettingsFragment : SettingsScreenFragment(R.xml.settings_dns_ad
         }
         pref<EditTextPreference>(SettingsRegistry.DNS_QUERY_TIMEOUT.key).summaryProvider = DefaultSummaryProvider("10s")
         pref<EditTextPreference>(SettingsRegistry.DNS_OPTIMISTIC_TIMEOUT.key).summaryProvider = DefaultSummaryProvider("3d")
-        reloadOn(SettingsRegistry.DNS_PERSIST_CACHE.key, SettingsRegistry.DNS_REVERSE_MAPPING.key)
 
         val optimistic = pref<SwitchPreference>(SettingsRegistry.DNS_OPTIMISTIC.key)
         val optimisticTimeout = pref<Preference>(SettingsRegistry.DNS_OPTIMISTIC_TIMEOUT.key)
@@ -172,17 +191,14 @@ class DnsAdvancedSettingsFragment : SettingsScreenFragment(R.xml.settings_dns_ad
         sync(optimistic.isChecked, disableCache.isChecked, disableExpire.isChecked)
         optimistic.setOnPreferenceChangeListener { _, newValue ->
             sync(newValue as Boolean, disableCache.isChecked, disableExpire.isChecked)
-            needReload()
             true
         }
         disableCache.setOnPreferenceChangeListener { _, newValue ->
             sync(optimistic.isChecked, newValue as Boolean, disableExpire.isChecked)
-            needReload()
             true
         }
         disableExpire.setOnPreferenceChangeListener { _, newValue ->
             sync(optimistic.isChecked, disableCache.isChecked, newValue as Boolean)
-            needReload()
             true
         }
     }

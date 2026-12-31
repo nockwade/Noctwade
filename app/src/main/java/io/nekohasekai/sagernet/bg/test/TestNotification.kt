@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.nekohasekai.sagernet.R
+import io.nekohasekai.sagernet.utils.noctwadeNotification
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.CoreForeground
 import io.nekohasekai.sagernet.bg.proto.SpeedTestSnapshot
@@ -78,20 +79,19 @@ internal class TestNotification(private val session: TestSession) {
         }
     }
 
-    /** Ends the progress; [assetProblems] (profiles left untested for a geo asset) stay behind as a warning. */
-    fun finish(assetProblems: Collection<String>) {
+    /** Ends the progress; [warnings] (why profiles were left untested) stay behind. */
+    fun finish(warnings: Collection<String>) {
         receiver?.let { runCatching { app.unregisterReceiver(it) } }
         receiver = null
         CoreForeground.release(REASON)
-        if (assetProblems.isNotEmpty()) warnAssets(assetProblems)
+        if (warnings.isNotEmpty()) showWarnings(warnings)
     }
 
     @SuppressLint("MissingPermission")
-    private fun warnAssets(problems: Collection<String>) {
+    private fun showWarnings(problems: Collection<String>) {
         val text = problems.take(MAX_WARNED_PROBLEMS).joinToString("\n\n")
-        val notification = NotificationCompat.Builder(app, PlatformNotifications.CHANNEL_WARNINGS)
-            .setSmallIcon(R.drawable.ic_notification_warning)
-            .setContentTitle(app.getString(R.string.xray_geo_test_warning_title))
+        val notification = noctwadeNotification(app, PlatformNotifications.CHANNEL_WARNINGS)
+            .setContentTitle(app.getString(R.string.test_warning_title))
             .setContentText(text.substringBefore('\n'))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(SagerNet.configureIntent(app))
@@ -130,8 +130,7 @@ internal class TestNotification(private val session: TestSession) {
             app, 0, Intent(ACTION_STOP).setPackage(app.packageName),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(app, CoreForeground.CHANNEL)
-            .setSmallIcon(R.drawable.nw_notification)
+        return noctwadeNotification(app, CoreForeground.CHANNEL)
             .setContentTitle(if (scope.isBlank()) kind else app.getString(R.string.test_engine_title, kind, scope))
             .setContentText(text.substringBefore('\n'))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

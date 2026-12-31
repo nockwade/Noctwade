@@ -81,14 +81,11 @@ internal object NoctwadeDialogs {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(10), dp(20), dp(10), dp(10))
                 background =
-                    GradientDrawable(
-                            GradientDrawable.Orientation.TOP_BOTTOM,
-                            intArrayOf(NoctwadeTheme.gradientStart(context), NoctwadeTheme.gradientEnd(context)),
-                        )
-                        .apply {
-                            cornerRadius = dp(28).toFloat()
-                            setStroke(dp(1), NoctwadeTheme.stroke(context))
-                        }
+                    GradientDrawable().apply {
+                        setColor(NoctwadeTheme.surfaceHigh(context))
+                        cornerRadius = dp(28).toFloat()
+                        setStroke(dp(1), NoctwadeTheme.stroke(context))
+                    }
             }
         if (!title.isNullOrBlank())
             card.addView(

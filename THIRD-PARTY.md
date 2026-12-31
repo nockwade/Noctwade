@@ -4,6 +4,7 @@ Noctwade is licensed GPL-3.0 (see LICENSE). It includes or builds on:
 
 | Component | Licence | Notes |
 |---|---|---|
+| [libsu 6.0.0](https://github.com/topjohnwu/libsu/tree/6.0.0) | [Apache-2.0](https://github.com/topjohnwu/libsu/blob/6.0.0/LICENSE) | core and service modules for optional Root mode |
 | [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) | GPL-3.0 | upstream of this fork |
 | SagerNet / NekoBox for Android, sing-box, [throneproj/Throne](https://github.com/throneproj/Throne) core, `throneproj/sing-box`, `throneproj/sing` | GPL-3.0 (see their repositories) | native core, linked unmodified |
 | [flag-icons](https://github.com/lipis/flag-icons) | MIT | country flags, `assets/noctwade-flags/` (licence text and commit in that folder) |

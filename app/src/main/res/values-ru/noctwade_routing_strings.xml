@@ -31,7 +31,7 @@
     <string name="nw_apps_allow">Разрешить</string>
     <string name="nw_apps_system">Системные</string>
     <string name="nw_apps_auto">Автовыбор</string>
-    <string name="nw_dns_hint">Один DNS-сервер для всех профилей маршрутизации. Изменение применяется сразу.</string>
+    <string name="nw_dns_hint">Этот DNS используют маршруты без собственных настроек DNS. Изменения применяются сразу.</string>
     <string name="nw_dns_manual">Ручная</string>
     <string name="nw_dns_manual_sum">Серверы, FakeIP, кэш, предопределённые ответы и DNS-объект</string>
     <string name="nw_dns_manual_current">Удалённый DNS: %1$s</string>

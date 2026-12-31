@@ -32,7 +32,7 @@
     <string name="nw_apps_system">System apps</string>
     <string name="nw_apps_auto">Auto select</string>
     <string name="nw_routing_tab_dns" translatable="false">DNS</string>
-    <string name="nw_dns_hint">One DNS server for all routing profiles. A change applies right away.</string>
+    <string name="nw_dns_hint">Used by routing profiles without their own DNS. Changes apply immediately.</string>
     <string name="nw_dns_cloudflare" translatable="false">Cloudflare</string>
     <string name="nw_dns_cloudflare_sum" translatable="false">1.1.1.1 · DNS over HTTPS</string>
     <string name="nw_dns_google" translatable="false">Google</string>

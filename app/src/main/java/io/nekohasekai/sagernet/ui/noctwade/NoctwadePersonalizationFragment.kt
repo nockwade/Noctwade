@@ -558,6 +558,10 @@ class NoctwadePersonalizationFragment : Fragment() {
                 }
             }
         tiles +=
+            kit.tile("bg", NoctwadeTheme.LAKE, getString(R.string.nw_theme_lake), "", chosen == NoctwadeTheme.LAKE, backdrop = NoctwadeTheme.LAKE) {
+                choose(NoctwadeTheme.LAKE) { it.putString("background", NoctwadeTheme.LAKE) }
+            }
+        tiles +=
             kit.tile("bg", NoctwadeTheme.BG_GRADIENT, getString(R.string.nw_bg_gradient), "", chosen == NoctwadeTheme.BG_GRADIENT, backdrop = NoctwadeTheme.BG_GRADIENT) {
                 choose(NoctwadeTheme.BG_GRADIENT) { it.putString("background", NoctwadeTheme.BG_GRADIENT) }
             }
