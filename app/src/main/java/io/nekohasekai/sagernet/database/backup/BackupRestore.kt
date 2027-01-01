@@ -8,6 +8,7 @@ import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.CoreRuntime
 import io.nekohasekai.sagernet.bg.NetworkActions
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.GroupSort
 import io.nekohasekai.sagernet.database.GroupSortMethod
 import io.nekohasekai.sagernet.database.ProfileManager
@@ -523,7 +524,7 @@ object BackupRestore {
             for ((table, value) in staged.counters) raiseSequence(db, table, value)
             if (choice.settings) applySettings(db, staged, choice, fromAndroid)
             // Configs.cpp:32-44 initDB: an empty table gets its Default row, with a fresh id.
-            if (choice.profiles) SagerDatabase.groupDao.insertDefaultIfEmpty(SagerDatabase.defaultGroupName())
+            if (choice.profiles) GroupRepo.ensureDefault()
             // GroupsRepo's NormalizePins on load, once for the restored groups: the pins head their order.
             if (choice.profiles) for (gid in SagerDatabase.groupDao.idsWithPins()) ProfileManager.normalizePinsLocked(gid)
             if (choice.routes && (db.longQuery("SELECT COUNT(*) FROM `$ROUTE_PROFILES` WHERE `is_raw` = 0") ?: 0L) == 0L) {

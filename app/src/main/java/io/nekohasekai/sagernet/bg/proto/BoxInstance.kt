@@ -138,7 +138,7 @@ abstract class BoxInstance(
             }
             throw error
         }
-        CoreRuntime.attachRunning(box, profile.id, RunningRouteRules(config.routeRuleOrigins, config.outboundNames, routeId))
+        CoreRuntime.attachRunning(box, profile.id, core, RunningRouteRules(config.routeRuleOrigins, config.outboundNames, routeId))
         if (deferRuleSets) DeferredRuleSets.afterStart(box, config.coreConfig)
     }
 

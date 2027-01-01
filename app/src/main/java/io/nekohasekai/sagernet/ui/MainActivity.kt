@@ -69,6 +69,7 @@ import io.nekohasekai.sagernet.utils.PlatformNotifications
 import io.nekohasekai.sagernet.utils.Theme
 import io.nekohasekai.sagernet.utils.WifiStateAccess
 import io.nekohasekai.sagernet.widget.bars
+import io.nekohasekai.sagernet.ui.noctwade.HwidWelcome
 import io.nekohasekai.sagernet.widget.noctwade.NoctwadeMotion
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -112,6 +113,13 @@ class MainActivity : ThemedActivity(),
         private set
 
     private var bottomContentInset = 0
+    private var waitingForHwid = false
+    private var pendingImport: Intent? = null
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (waitingForHwid) outState.putParcelable("hwid.pending", pendingImport ?: intent)
+        super.onSaveInstanceState(outState)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -274,19 +282,34 @@ class MainActivity : ThemedActivity(),
             return
         }
 
-        if (savedInstanceState == null) intent?.let(::handleImportIntent)
+        @Suppress("DEPRECATION")
+        val pending = savedInstanceState?.getParcelable<Intent>("hwid.pending")
+        pendingImport = pending ?: intent.takeIf { savedInstanceState == null }
+        if (HwidWelcome.pending(this, DataStore.subSendHwid)) {
+            waitingForHwid = true
+            HwidWelcome.show(this, { allow -> DataStore.subSendHwid = allow }) {
+                waitingForHwid = false
+                finishStartup(first = true)
+            }
+        } else finishStartup(savedInstanceState == null || pending != null)
+    }
+
+    private fun finishStartup(first: Boolean) {
+        val initial = pendingImport
+        pendingImport = null
+        initial?.let(::handleImportIntent)
         SubscriptionReportDialog.observe(this)
 
         refreshNavMenu(DataStore.apiDashboardEnabled)
 
-        if (savedInstanceState == null) {
+        if (first) {
             // The app restarted itself with a connection running (restore, reset, log level): put the connection back.
             if (DataStore.resumeAfterRestart) {
                 DataStore.resumeAfterRestart = false
                 if (DataStore.selectedProxy > 0L && !DataStore.serviceState.canStop) binding.root.post { startFromUi() }
             }
             firstStart.start()
-            if (intent?.getBooleanExtra(PlatformNotifications.EXTRA_WIFI_PERMISSION, false) == true) wifiFlow.run()
+            if (initial?.getBooleanExtra(PlatformNotifications.EXTRA_WIFI_PERMISSION, false) == true) wifiFlow.run()
         }
         runOnDefaultDispatcher { AppShortcuts.publish(applicationContext) }
 
@@ -347,6 +370,10 @@ class MainActivity : ThemedActivity(),
         super.onNewIntent(intent)
         // An import would go into the database in memory and be lost with it.
         if (SagerDatabase.openFailure != null) return
+        if (waitingForHwid) {
+            pendingImport = intent
+            return
+        }
 
         if (intent.getBooleanExtra(PlatformNotifications.EXTRA_WIFI_PERMISSION, false)) {
             wifiFlow.run()
@@ -391,7 +418,8 @@ class MainActivity : ThemedActivity(),
         val link = uri.toString()
         val wrapped = ProfileImport.unwrapSubscriptionLink(link)
         if (wrapped.url.isNotEmpty()) displayFragmentWithId(R.id.nav_group)
-        if (!wrapped.none || scheme == "clash" || scheme == "throne" && !uri.host.equals("add", ignoreCase = true)) {
+        if (!wrapped.none || scheme == "http" || scheme == "https" || scheme == "clash" ||
+            scheme == "throne" && !uri.host.equals("add", ignoreCase = true)) {
             SubscribeFlows.importText(this, link)
         } else {
             lifecycleScope.launch(Dispatchers.Default) { importProfile(uri) }
@@ -604,7 +632,8 @@ class MainActivity : ThemedActivity(),
             automaticPing?.cancel()
             automaticPing=lifecycleScope.launch {
                 val client=io.nekohasekai.sagernet.ui.test.TestSessionClient
-                if(!(client.state.value.running && client.state.value.testCurrent)){
+                val active = client.state.value
+                if (!(active.running && active.testCurrent && active.kind == io.nekohasekai.sagernet.bg.test.TestSpec.KIND_URL && runningId in active.rows)) {
                     client.state.first{!it.running}
                     if(DataStore.serviceState.connected && (DataStore.currentProfile.takeIf{it>0}?:DataStore.selectedProxy)==runningId)
                         client.startCurrent(io.nekohasekai.sagernet.bg.test.TestSpec.KIND_URL)

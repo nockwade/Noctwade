@@ -12,6 +12,7 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.ui.ThemedActivity
+import io.nekohasekai.sagernet.ui.noctwade.NoctwadePreferenceStyle
 import io.nekohasekai.sagernet.utils.Theme
 import io.nekohasekai.sagernet.widget.applyListInsets
 
@@ -36,7 +37,11 @@ class SettingsScreenActivity : ThemedActivity(R.layout.layout_settings_screen),
 
     private val listInsets = object : FragmentManager.FragmentLifecycleCallbacks() {
         override fun onFragmentViewCreated(fm: FragmentManager, f: Fragment, v: View, savedInstanceState: Bundle?) {
-            (f as? PreferenceFragmentCompat)?.listView?.applyListInsets()
+            if (f is PreferenceFragmentCompat) {
+                f.listView.applyListInsets()
+                NoctwadePreferenceStyle.rows(f.preferenceScreen)
+                NoctwadePreferenceStyle.list(f)
+            }
         }
     }
 

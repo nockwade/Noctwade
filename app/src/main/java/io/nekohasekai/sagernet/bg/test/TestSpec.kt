@@ -4,8 +4,8 @@ import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 
 /**
- * One test session request. With [testCurrent] the running instance is measured (speed or service check) and
- * [profileIds] is ignored. The `compound` fields are the steps of a [KIND_COMPOUND] session (TestRunner::CompoundPlan).
+ * One test session request. With [testCurrent] the running instance is measured (URL, speed or service check).
+ * The URL test also uses [profileIds] to reject a result after switching connections. The `compound` fields are the steps of a [KIND_COMPOUND] session (TestRunner::CompoundPlan).
  */
 @Parcelize
 data class TestSpec(

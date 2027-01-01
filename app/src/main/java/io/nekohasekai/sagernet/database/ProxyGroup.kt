@@ -201,7 +201,7 @@ data class ProxyGroup(
             "INSERT INTO `groups` (`name`, `display_order`, `test_items_to_show`) SELECT :name, 1, 1 " +
                 "WHERE NOT EXISTS (SELECT 1 FROM `groups`)"
         )
-        fun insertDefaultIfEmpty(name: String)
+        fun insertDefaultIfEmpty(name: String): Long
 
         @Insert
         fun insert(group: ProxyGroup): Long

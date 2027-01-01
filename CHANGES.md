@@ -3,6 +3,8 @@
 Noctwade 2.2.0 (2026-12-31) is derived from [throneproj/ThroneForAndroid v2.2.0](https://github.com/throneproj/ThroneForAndroid/releases/tag/v2.2.0) (`0da491bdf097a653506aa100a04385a91b1cc3b9`). Development started from `5653af94` (v2.0.3). Under GPLv3 §5(a) this file states that the files were modified and when.
 
 ## 2.2.0 (2026-12-31)
+- Build 120004 (2027-01-01): Dispatch current-connection URL tests through the running core and persist the result by profile. Synchronize connection feedback with display frames. Dim dependent preference rows while disabled and restore them on rebind.
+- Build 120003 (2027-01-01): Switch package and service icons to the Moonlake bitmap; retire the Classic alias artwork. Offer optional HWID on first run before subscription import. Focus each new subscription, fetch subscriptions created in the editor, and retire only an empty untouched starter group after successful import.
 - Build 120002: use a dedicated Moonlake package icon and remove the redundant notification thumbnail.
 - Build 120001: use the Moonlake launcher bitmap as the large notification icon and its cropped monochrome mask as the small icon across all notification builders.
 - Integrated ThroneForAndroid 2.2.0 and the unmodified b029b56a core on top of the local Moonlake build. Retained Noctwade application identity, updater, themes, HWID prompt, subscription reports, favorites, group folds, local routing presets and optional tunnel hold. Kept the fork's Android toolchain and OkHttp 4 compatibility.

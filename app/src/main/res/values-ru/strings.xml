@@ -749,7 +749,7 @@
     <string name="fragment_sleep">Пауза (мин-макс, мс)</string>
     <string name="group_archived">В архив</string>
     <string name="group_default_name">По умолчанию</string>
-    <string name="grp_add_profiles_to_group">Добавить профили в эту группу</string>
+    <string name="grp_add_profiles_to_group">Скачать профили один раз без подписки</string>
     <string name="grp_add_subscription">Добавить подписку</string>
     <string name="grp_add_subscription_prompt">Добавить эту подписку?\n\nИмя: %1$s\nURL: %2$s</string>
     <string name="grp_advanced">Дополнительно</string>
@@ -766,14 +766,14 @@
     <string name="grp_copied">Скопировано</string>
     <string name="grp_copy_deep_links">Копировать ссылки для обмена профилями (deep link)</string>
     <string name="grp_copy_links">Копировать ссылки для обмена профилями</string>
-    <string name="grp_create_subscription_group">Создать новую группу подписок</string>
+    <string name="grp_create_subscription_group">Добавить подписку в новую группу</string>
     <string name="grp_device_model">Модель устройства</string>
     <string name="grp_edit_group">Редактировать группу</string>
     <string name="grp_file_cannot_open">%1$s: не удалось открыть</string>
     <string name="grp_file_not_readable">%1$s: нечитаемый файл конфигурации</string>
     <string name="grp_file_too_large">%1$s: больше 50 МБ, пропущено</string>
     <string name="grp_front_proxy">Фронтовый прокси</string>
-    <string name="grp_how_to_update">%1$s\nКак обновить?</string>
+    <string name="grp_how_to_update">%1$s\nКак добавить ссылку?</string>
     <string name="grp_hwid">HWID</string>
     <string name="grp_import_http_proxy">Импорт профиля HTTP-прокси</string>
     <string name="grp_keep_default_state">Оставить по умолчанию (%1$s)</string>

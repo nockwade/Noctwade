@@ -61,7 +61,7 @@ class DesignScreensTest {
         out!!.mkdirs()
         val app = RuntimeEnvironment.getApplication()
         val themes = System.getenv("NOCTWADE_THEMES")?.split(",") ?: NoctwadeTheme.keys
-        for (name in listOf("nw_logo", "nw_launcher_background|nw_launcher_foreground")) {
+        for (name in listOf("nw_logo", "nw_package_lake", "nw_lake_background|nw_lake_foreground")) {
             val bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             canvas.drawColor(0xFF1A1A22.toInt())

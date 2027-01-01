@@ -84,13 +84,13 @@ object TestSessionClient {
 
     private fun planned(spec: TestSpec, plan: CompoundPlan?): TestSpec = plan?.applyTo(spec) ?: spec
 
-    /** Tests the running connection (speed or service check). */
+    /** Tests the running connection (URL, speed or service check). */
     fun startCurrent(kind: Int): Boolean {
         val label = app.getString(R.string.test_panel_scope_current)
         val m = begin(kind, label, 0L, true) ?: return false
         prepare(m) {
-            // The engine ignores profileIds of a test-current spec; the id only keys the row.
-            val runningId = ProfileManager.runningProfileId()
+            // Key the UI row and reject a URL test if the active instance has already changed.
+            val runningId = ProfileManager.runningProfileId().takeIf { it > 0 } ?: DataStore.selectedProxy
             TestSpec(
                 kind, if (runningId > 0) longArrayOf(runningId) else LongArray(0), testCurrent = true,
                 scopeLabel = label,

@@ -23,20 +23,6 @@
             tools:text="https://example.com/sub\nHow to update?" />
 
         <TextView
-            android:id="@+id/add_profiles"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackground"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:text="@string/grp_add_profiles_to_group"
-            android:textAppearance="?android:attr/textAppearanceMedium"
-            android:textColor="?android:attr/textColorPrimary" />
-
-        <TextView
             android:id="@+id/new_group"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -47,6 +33,21 @@
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
             android:text="@string/grp_create_subscription_group"
+            android:fontFamily="sans-serif-medium"
+            android:textAppearance="?android:attr/textAppearanceMedium"
+            android:textColor="?android:attr/textColorPrimary" />
+
+        <TextView
+            android:id="@+id/add_profiles"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackground"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:minHeight="48dp"
+            android:paddingStart="24dp"
+            android:paddingEnd="24dp"
+            android:text="@string/grp_add_profiles_to_group"
             android:textAppearance="?android:attr/textAppearanceMedium"
             android:textColor="?android:attr/textColorPrimary" />
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Outlined rule field: the label sits in the box (small, muted) over the value; an empty value shows just the label like a hint. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<io.nekohasekai.sagernet.widget.noctwade.PreferenceRow xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -44,4 +44,4 @@
         android:id="@android:id/widget_frame"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content" />
-</LinearLayout>
+</io.nekohasekai.sagernet.widget.noctwade.PreferenceRow>

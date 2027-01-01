@@ -230,6 +230,9 @@ internal object SubscriptionRefresh {
         // Stamped only once the update went through, so an interrupted one is retried instead of counting as fresh.
         if (!urlChanged(gid, url)) {
             SagerDatabase.groupDao.setSubscriptionInfo(gid, System.currentTimeMillis() / 1000, metadata)
+            if (!dbFailed && group.subLastUpdate == 0L && sink.entries.isNotEmpty()) {
+                GroupRepo.subscriptionAdded(gid, url)
+            }
             GroupRepo.postUpdate(gid)
         }
 

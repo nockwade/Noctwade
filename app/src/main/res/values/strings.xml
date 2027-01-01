@@ -1274,9 +1274,9 @@
 
     <!-- Subscribe flows (mainwindow_deeplink) -->
     <string name="grp_url_detected">URL detected</string>
-    <string name="grp_how_to_update">%1$s\nHow to update?</string>
-    <string name="grp_add_profiles_to_group">Add profiles to this group</string>
-    <string name="grp_create_subscription_group">Create new subscription group</string>
+    <string name="grp_how_to_update">%1$s\nHow would you like to add this link?</string>
+    <string name="grp_add_profiles_to_group">Download profiles once without subscribing</string>
+    <string name="grp_create_subscription_group">Add subscription in a new group</string>
     <string name="grp_import_http_proxy">Import HTTP proxy profile</string>
     <string name="grp_add_subscription">Add subscription</string>
     <string name="grp_add_subscription_prompt">Add this subscription?\n\nName: %1$s\nURL: %2$s</string>

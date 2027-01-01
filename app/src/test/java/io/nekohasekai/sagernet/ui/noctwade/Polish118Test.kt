@@ -95,9 +95,10 @@ class Polish118Test {
         for (id in
             listOf(
                 R.drawable.nw_logo,
-                R.drawable.nw_launcher_foreground,
-                R.drawable.nw_launcher_background,
-                R.drawable.nw_launcher_monochrome,
+                R.drawable.nw_package_lake,
+                R.drawable.nw_lake_foreground,
+                R.drawable.nw_lake_background,
+                R.drawable.nw_lake_monochrome,
             )) {
             val drawable = ContextCompat.getDrawable(context, id)!!
             assertTrue(drawable.intrinsicWidth > 0)

@@ -1,7 +1,7 @@
 package io.nekohasekai.sagernet.widget.noctwade
 
 import android.animation.TimeAnimator
-import android.animation.ValueAnimator
+import android.view.Choreographer
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -31,11 +31,44 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 
-/**
- * The lunar disc stays upright. Only its orbit follows a drag or the connection animation.
- * One TimeAnimator drives everything and stops when
- * hidden, with animations off or in economy mode.
- */
+/** Integrate the orbit from display timestamps, not from the number of frames drawn. */
+internal class OrbitMotion {
+    var mix = 0f
+        private set
+    var connecting = 0f
+        private set
+    var spin = 0f
+        private set
+    var time = 0f
+        private set
+    private var fill = 0f
+    private var arc = 0f
+    val settled get() = mix == fill && connecting == arc
+
+    fun target(connected: Boolean, busy: Boolean) {
+        fill = if (connected) 1f else 0f
+        arc = if (busy) 1f else 0f
+    }
+
+    fun snap() {
+        mix = fill
+        connecting = arc
+    }
+
+    fun advance(nanos: Long) {
+        val dt = nanos.coerceIn(0L, 32_000_000L) * 1e-9f
+        val previous = 11f * mix + 121f * connecting
+        val follow = 1f - exp(-8f * dt)
+        mix += (fill - mix) * follow
+        connecting += (arc - connecting) * follow
+        if (abs(mix - fill) < .001f && abs(connecting - arc) < .001f) snap()
+        val next = 11f * mix + 121f * connecting
+        spin = (spin + (9f + (previous + next) * .5f) * dt) % 360f
+        time += dt
+    }
+}
+
+/** The lunar disc stays upright. Its orbit shares one display clock with the connection transition. */
 class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
     View(context, attrs) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -70,13 +103,16 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
     private var resolvedHalo: String? = null
 
     private var state = BaseService.State.Idle
-    private var mix = 0f // 0 idle → 1 connected
-    private var connecting = 0f // eased 0..1 while connecting
-    private var time = 0f // seconds of motion
-    private var spin = 0f // arc rotation in degrees, integrated so speed changes stay smooth
+    private val motion = OrbitMotion()
+    private val mix get() = motion.mix
+    private val connecting get() = motion.connecting
+    private val time get() = motion.time
+    private val spin get() = motion.spin
     private var effectsVisible = false
-    private var transition: ValueAnimator? = null
-    private var ticker: TimeAnimator? = null
+    private var ambient = false
+    private var ticking = false
+    private var lastFrame = 0L
+    private var ecoReceiver: android.content.BroadcastReceiver? = null
 
     /** On Home the halo can be turned by hand, like a spinner; the previews in the settings stay still. */
     var spinnable = false
@@ -106,10 +142,6 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
     fun setEffectsVisible(visible: Boolean) {
         effectsVisible = visible
         updateTicker()
-        if (!visible) {
-            transition?.cancel()
-            mix = if (state == BaseService.State.Connected) 1f else 0f
-        }
         invalidate()
     }
 
@@ -123,21 +155,7 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
         // Stopping is not actionable; this also prevents rapid repeated starts while the service
         // closes.
         isEnabled = value != BaseService.State.Stopping
-        val target = if (value == BaseService.State.Connected) 1f else 0f
-        transition?.cancel()
-        if (effectsVisible && NoctwadeMotion.enabled(context)) {
-            transition =
-                ValueAnimator.ofFloat(mix, target).apply {
-                    duration = 900L
-                    interpolator = NoctwadeMotion.soft
-                    addUpdateListener {
-                        mix = it.animatedValue as Float
-                        invalidate()
-                    }
-                    start()
-                }
-        } else mix = target
-        if (!animating()) connecting = if (value == BaseService.State.Connecting) 1f else 0f
+        motion.target(value == BaseService.State.Connected, value == BaseService.State.Connecting)
         updateTicker()
         invalidate()
     }
@@ -151,35 +169,39 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
         updateTicker()
     }
 
-    private fun animating() =
-        effectsVisible &&
-            aggregated &&
-            isAttachedToWindow &&
-            windowVisibility == VISIBLE &&
-            NoctwadeTheme.live(context) &&
-            !NoctwadeEco.active(context)
+    private fun needsFrame() = ambient || state == BaseService.State.Connecting || !motion.settled
+
+    private val frame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!ticking) return
+            if (lastFrame != 0L) motion.advance(frameTimeNanos - lastFrame)
+            lastFrame = frameTimeNanos
+            invalidate()
+            if (needsFrame()) Choreographer.getInstance().postFrameCallback(this)
+            else ticking = false
+        }
+    }
 
     private fun updateTicker() {
-        if (!animating()) {
-            ticker?.cancel()
-            ticker = null
-            return
+        val visible = effectsVisible && aggregated && isAttachedToWindow && windowVisibility == VISIBLE
+        val enabled = visible && NoctwadeMotion.enabled(context)
+        // Economy mode suppresses idle decoration, not the finite feedback for a user action.
+        ambient = enabled && NoctwadeTheme.live(context) && !NoctwadeEco.active(context)
+        if (!enabled) {
+            motion.snap()
+            invalidate()
         }
-        if (ticker != null) return
-        ticker =
-            TimeAnimator().apply {
-                setTimeListener { _, _, delta ->
-                    val dt = (delta.coerceAtMost(64L)) / 1000f
-                    time += dt
-                    val target = if (state == BaseService.State.Connecting) 1f else 0f
-                    connecting += (target - connecting) * (dt * 2.5f).coerceAtMost(1f)
-                    // degrees per second: idle 9, connected 20, connecting 130
-                    val speed = 9f + 11f * mix + 121f * connecting
-                    spin = (spin + speed * dt) % 360f
-                    invalidate()
-                }
-                start()
-            }
+        if (!enabled || !needsFrame()) stopTicker()
+        else if (!ticking) {
+            ticking = true
+            lastFrame = 0L
+            Choreographer.getInstance().postFrameCallback(frame)
+        }
+    }
+
+    private fun stopTicker() {
+        if (ticking) Choreographer.getInstance().removeFrameCallback(frame)
+        ticking = false
     }
 
     private fun angleOf(x: Float, y: Float) = Math.toDegrees(atan2(y - height / 2f, x - width / 2f).toDouble()).toFloat()
@@ -286,6 +308,7 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
         super.onAttachedToWindow()
         resolvedHalo = null
         pictureKey = null
+        if (spinnable) ecoReceiver = NoctwadeEco.observe(context, ::updateTicker)
         updateTicker()
     }
 
@@ -296,10 +319,9 @@ class OrbitConnectView @JvmOverloads constructor(context: Context, attrs: Attrib
 
     override fun onDetachedFromWindow() {
         stopCoast()
-        ticker?.cancel()
-        transition?.cancel()
-        ticker = null
-        transition = null
+        stopTicker()
+        NoctwadeEco.stopObserving(context, ecoReceiver)
+        ecoReceiver = null
         picture = null
         pictureKey = null
         super.onDetachedFromWindow()

@@ -363,7 +363,6 @@ class AppearanceTest {
         val hideable = listOf(ui.homeQuota.root, ui.homeServer, ui.homeHeader.headerAdd)
         val kept = listOf(ui.homeHeader.headerMenu, header.findViewById<View>(R.id.header_title))
         assertEquals(View.GONE, ui.homeTimer.visibility)
-        assertEquals(View.GONE, ui.homeHwid.visibility)
 
         val focus = HomeFocus(ui, { box.takeIf { it.parent != null } }, listOf(ui.homePower))
         assertTrue(focus.set(true, false))
@@ -399,7 +398,6 @@ class AppearanceTest {
         assertEquals(0f, ui.homePower.translationY, 0f)
         assertEquals(boxTop, IntArray(2).also { box.getLocationInWindow(it) }[1])
         assertEquals("what was hidden before stays hidden", View.GONE, ui.homeTimer.visibility)
-        assertEquals(View.GONE, ui.homeHwid.visibility)
 
         // Docked, the glass card is gone and the text sits on the dark fade; back, the card returns.
         home.zoom(true, false, ui.homePower)
@@ -430,16 +428,11 @@ class AppearanceTest {
             block(controller.get())
             controller.pause().stop().destroy()
         }
-        // The HWID banner under the top bar, plain sky, light and dark.
-        for (mode in listOf("light", "dark"))
-            session(mapOf("palette" to "sky", "mode" to mode)) { a ->
-                val ui = home(a, BaseService.State.Idle)
-                CharacterHome.styleCard(ui.homeHwid)
-                ui.homeHwid.visibility = View.VISIBLE
-                ui.homeHwidLater.setTextColor(NoctwadeTheme.muted(a))
-                settle()
-                save(a, "focus-hwid-$mode")
-            }
+        session(mapOf("palette" to "lake", "mode" to "dark")) { a ->
+            HwidWelcome.show(a, {}, {})
+            settle()
+            save(a, "hwid-moonlake")
+        }
         // The interface hidden: a character with her box (a given pack, else the demo one), and the eye in the top bar.
         val ref =
             if (packFile != null) {
@@ -463,6 +456,60 @@ class AppearanceTest {
                 settle()
                 save(a, "focus-${if (hidden) "hidden" else "shown"}")
             }
+    }
+
+    @Test
+    fun firstLaunchHwidIsOptionalAndRemembered() {
+        val prefs = NoctwadeTheme.prefs(app)
+        prefs.edit().clear().putBoolean("animations", false).commit()
+        assertFalse(HwidWelcome.pending(app, enabled = true))
+        prefs.edit().putBoolean("hwid_banner_done", true).commit()
+        assertFalse(HwidWelcome.pending(app, enabled = false))
+        prefs.edit().remove("hwid_banner_done").commit()
+        for (mode in listOf("skip", "enable", "back")) {
+            app.getSharedPreferences("first_start", 0).edit().clear().commit()
+            val controller = Robolectric.buildActivity(DesignScreensTest.Host::class.java).setup()
+            val a = controller.get()
+            val choices = mutableListOf<Boolean>()
+            var closed = 0
+            assertTrue(HwidWelcome.pending(a, enabled = false))
+            HwidWelcome.show(a, { choices.add(it) }, { closed++ })
+            settle()
+            assertTrue(choices.isEmpty())
+            val yes = a.findViewById<View>(R.id.hwid_enable)
+            val no = a.findViewById<View>(R.id.hwid_skip)
+            assertTrue(yes.isShown && no.isShown)
+            if (mode == "back") a.onBackPressedDispatcher.onBackPressed()
+            else if (mode == "skip") no.performClick() else yes.performClick()
+            no.performClick()
+            assertEquals(listOf(mode == "enable"), choices)
+            assertEquals(1, closed)
+            assertNull(a.findViewById<View>(R.id.hwid_enable))
+            assertFalse(HwidWelcome.pending(a, enabled = false))
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun animatedWelcomeClosesOnceAndReleasesHome() {
+        app.getSharedPreferences("first_start", 0).edit().clear().commit()
+        NoctwadeTheme.prefs(app).edit().clear().putBoolean("animations", true).commit()
+        val controller = Robolectric.buildActivity(DesignScreensTest.Host::class.java).setup()
+        val a = controller.get()
+        val home = a.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+        val initial = home.importantForAccessibility
+        val events = mutableListOf<String>()
+        HwidWelcome.show(a, { events.add(it.toString()) }, { events.add("closed") })
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(750))
+        assertEquals(1f, a.findViewById<View>(R.id.decision).alpha, .01f)
+        val skip = a.findViewById<View>(R.id.hwid_skip)
+        a.findViewById<View>(R.id.hwid_enable).performClick()
+        skip.performClick()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertEquals(listOf("true", "closed"), events)
+        assertEquals(initial, home.importantForAccessibility)
+        assertNull(a.findViewById<View>(R.id.hwid_enable))
+        controller.pause().stop().destroy()
     }
 
     private fun save(a: DesignScreensTest.Host, name: String) {

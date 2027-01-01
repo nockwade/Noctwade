@@ -7,6 +7,8 @@ import io.nekohasekai.sagernet.aidl.ITestSessionCallback
 import io.nekohasekai.sagernet.bg.CoreRuntime
 import io.nekohasekai.sagernet.bg.XrayGeoAssets
 import io.nekohasekai.sagernet.bg.proto.SpeedTestSnapshot
+import io.nekohasekai.sagernet.bg.proto.urlTestCurrent
+import io.nekohasekai.sagernet.outbound.config.exitsThroughVpn
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.GroupSort
@@ -367,8 +369,26 @@ internal class TestSession(
             tested = mapOf(it.id to it)
             beginBatch(listOf(it.id))
         }
-        if (kind == TestSpec.KIND_SPEED) SpeedTestRunner(this).runCurrent(running)
-        else ServiceTestRunner(this).runCurrent(running)
+        when (kind) {
+            TestSpec.KIND_URL -> {
+                val id = spec.profileIds.firstOrNull() ?: return
+                if (running == null || running.profileId != id || cancelled) return
+                val result = try {
+                    val latency = urlTestCurrent(
+                        running.instance, running.core, options.url, options.timeoutMs,
+                        StoredProfiles().exitsThroughVpn(id), options.checkStall,
+                    )
+                    ProbeResult(id, latency)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ProbeResult(id, -1, error = e.message.orEmpty())
+                }
+                if (!cancelled && CoreRuntime.running === running) reportUrl(listOf(result))
+            }
+            TestSpec.KIND_SPEED -> SpeedTestRunner(this).runCurrent(running)
+            TestSpec.KIND_SERVICE -> ServiceTestRunner(this).runCurrent(running)
+        }
     }
 
     /** The requested profiles that exist, in order, without auto-selectors (withoutAutoSelectors, TestRunner.cpp:25-35). */

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nw_icon_default">Moonlake</string>
-    <string name="nw_icon_classic">Classic</string>
     <string name="nw_icon_sky">Sky</string>
     <string name="nw_icon_sakura">Sakura</string>
     <string name="nw_icon_mint">Mint</string>

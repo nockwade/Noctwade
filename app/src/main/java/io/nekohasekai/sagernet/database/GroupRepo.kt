@@ -90,20 +90,59 @@ object GroupRepo {
 
     /** Configs.cpp:35-39: the "Default" group of an empty table. */
     fun ensureDefault() {
-        dao.insertDefaultIfEmpty(SagerDatabase.defaultGroupName())
+        val db = SagerDatabase.instance
+        db.runInTransaction {
+            val id = dao.insertDefaultIfEmpty(SagerDatabase.defaultGroupName())
+            if (id > 0) markDefault(db, id)
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ writes
 
     /** GroupsRepo::AddGroup: a new id and the last tab (display_order = MAX + 1). */
-    suspend fun add(group: ProxyGroup): ProxyGroup {
-        SagerDatabase.instance.runInTransaction {
-            group.id = 0L
-            group.displayOrder = dao.nextDisplayOrder()
-            group.id = dao.insert(group)
-        }
+    suspend fun add(group: ProxyGroup, placeholder: Boolean = false): ProxyGroup {
+        insertGroup(SagerDatabase.instance, group, placeholder)
         notify { groupAdd(group) }
         return group
+    }
+
+    private const val PLACEHOLDER = "noctwade.default_group."
+
+    internal fun insertGroup(db: SagerDatabase, group: ProxyGroup, placeholder: Boolean = false) {
+        db.runInTransaction {
+            group.id = 0L
+            group.displayOrder = db.groupDao().nextDisplayOrder()
+            group.id = db.groupDao().insert(group)
+            if (placeholder) markDefault(db, group.id)
+        }
+    }
+
+    private fun markDefault(db: SagerDatabase, id: Long) {
+        db.markerDao().put(MarkerEntity(PLACEHOLDER + id, System.currentTimeMillis() / 1000))
+    }
+
+    // The first row predates placeholder markers. Names can be in the language of an earlier install.
+    private val defaultNames = setOf("Default", "По умолчанию", "پیش‌فرض", "默认")
+
+    /** Only a successful initial fetch can retire the untouched, empty starter group. Never cascade a profile. */
+    internal fun retireEmptyDefault(db: SagerDatabase, gid: Long, url: String): Long? = db.runInTransaction(Callable {
+        val groups = db.groupDao()
+        val added = groups.getById(gid) ?: return@Callable null
+        if (url.isBlank() || added.url.trim() != url || added.archive || db.proxyDao().countByGroup(gid) == 0L)
+            return@Callable null
+        val seed = groups.allGroups().firstOrNull {
+            it.name in defaultNames && it == ProxyGroup(id = it.id, name = it.name, displayOrder = it.displayOrder) &&
+                (it.id == 1L || db.markerDao().get(PLACEHOLDER + it.id) != null)
+        } ?: return@Callable null
+        if (db.proxyDao().countByGroup(seed.id) != 0L || db.routeDao().ownedBy(seed.id).isNotEmpty())
+            return@Callable null
+        seed.id.takeIf { groups.deleteById(it) == 1 }
+    })
+
+    suspend fun subscriptionAdded(gid: Long, url: String) {
+        val removed = retireEmptyDefault(SagerDatabase.instance, gid, url) ?: return
+        if (SettingsRegistry.CURRENT_GROUP.read(DataStore.configurationStore) == removed) setCurrent(gid)
+        notify { groupRemoved(removed) }
     }
 
     /** Runs [change] on the stored row in one transaction, so what the other process wrote stays. Tells no listener; null when the group is gone. */

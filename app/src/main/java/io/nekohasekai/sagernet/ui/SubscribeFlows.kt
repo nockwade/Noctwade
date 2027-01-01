@@ -27,14 +27,13 @@ import java.util.zip.ZipInputStream
 /**
  * The desktop's import entry points (mainwindow_deeplink.cpp): pasted, scanned or shared text
  * (import_or_handle_deeplink, import_text), the throne:// deep links and the "Add this subscription?" prompt.
- * Imports go to group [gid] of each call, the current group when it is negative; an archived group takes none
- * (importTargetAccepted).
+ * A subscription always gets its own group. Only one-off profile imports may target an existing group.
  */
 object SubscribeFlows {
 
     private const val MAX_IMPORT_FILE_SIZE = 50L * 1024 * 1024
 
-    /** Text from the clipboard, a share or a link, into [gid] (current group when negative). */
+    /** Text from the clipboard, a share or a link, into [gid] (new group when negative). */
     fun importText(activity: MainActivity, text: String, gid: Long = -1L) = importTexts(activity, listOf(text), gid)
 
     /** Several texts at once (importFromFiles), such as the QR codes of several pictures. */
@@ -119,7 +118,8 @@ object SubscribeFlows {
         val command = Uri.parse(text).host.orEmpty()
         return when {
             !wrapped.none -> { window -> addWrapped(window, wrapped) }
-            text.startsWith("http://") || text.startsWith("https://") -> { window -> chooseUrlImport(window, text, gid) }
+            text.startsWith("http://", true) || text.startsWith("https://", true) ->
+                { window -> chooseUrlImport(window, text, gid) }
             RouteImports.isRouteLink(text) -> { window -> window.importRouteLink(text) }
             !text.startsWith("throne://") || command.equals("add", ignoreCase = true) -> null
             else -> { window ->

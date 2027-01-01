@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="nw_icon_default">Лунное озеро</string>
-    <string name="nw_icon_classic">Классика</string>
     <string name="nw_icon_sky">Небо</string>
     <string name="nw_icon_sakura">Сакура</string>
     <string name="nw_icon_mint">Мята</string>

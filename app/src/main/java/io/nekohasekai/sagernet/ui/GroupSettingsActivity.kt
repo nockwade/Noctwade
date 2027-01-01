@@ -398,6 +398,7 @@ class GroupSettingsActivity : EditorActivity(R.layout.layout_config_settings), O
 
     private suspend fun store() {
         var refreshNeeded = false
+        var newSubscriptionId = 0L
         withContext(Dispatchers.IO) {
             val url = DataStore.subscriptionLink.trim()
             val store = DataStore.profileCacheStore
@@ -433,11 +434,18 @@ class GroupSettingsActivity : EditorActivity(R.layout.layout_config_settings), O
                     RouteManager.resolveRouteId(group.routeId) != running ||
                     (frontChanged || landingChanged) && ProfileManager.runningUsesAny(ProfileManager.memberIds(editingId))
                 )
-            if (editingId > 0) GroupRepo.postUpdate(group) else GroupRepo.add(group)
+            if (editingId > 0) GroupRepo.postUpdate(group) else {
+                GroupRepo.add(group)
+                if (group.isSubscription) {
+                    newSubscriptionId = group.id
+                    GroupRepo.setCurrent(group.id)
+                }
+            }
             SubscriptionScheduler.schedule()
             if (restart) needReload()
         }
-        if (refreshNeeded) SubscriptionClient.refreshGroup(editingId)
+        if (newSubscriptionId > 0) SubscriptionClient.refreshGroup(newSubscriptionId, first = true)
+        else if (refreshNeeded) SubscriptionClient.refreshGroup(editingId)
     }
 
     // ------------------------------------------------------------------------------------------------ front / landing

@@ -51,6 +51,16 @@ internal object AppIconSwitcher {
     fun repair(context: Context) {
         val old = AppIconTable.legacy.any { enabled(context, it) }
         val any = AppIconTable.all.any { enabled(context, it.key) }
-        if (old || !any) apply(context, DEFAULT)
+        if (old || !any) {
+            apply(context, DEFAULT)
+        } else if (current(context) == DEFAULT) {
+            // Once per upgrade from the old badge, explicitly enable the inherited default entry.
+            // PackageManager notifies launchers of the change without briefly hiding the app.
+            val pm = context.packageManager
+            val default = component(context, DEFAULT)
+            if (pm.getComponentEnabledSetting(default) == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) {
+                set(context, DEFAULT, true)
+            }
+        }
     }
 }

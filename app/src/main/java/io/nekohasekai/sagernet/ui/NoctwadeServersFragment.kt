@@ -642,9 +642,8 @@ class NoctwadeServersFragment : ToolbarFragment(R.layout.layout_noctwade_servers
                                 mutate {
                                     if (GroupRepo.ids().size == 1)
                                         GroupRepo.add(
-                                            ProxyGroup(
-                                                name = getString(R.string.group_default_name)
-                                            )
+                                            ProxyGroup(name = getString(R.string.group_default_name)),
+                                            placeholder = true,
                                         )
                                     check(GroupRepo.delete(group.id)) {
                                         getString(R.string.nw_load_failed)

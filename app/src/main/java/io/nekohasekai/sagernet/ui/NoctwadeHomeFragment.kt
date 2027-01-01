@@ -81,17 +81,12 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
             io.nekohasekai.sagernet.ui.noctwade.ServersSheet.show(this, selectedGroupId)
         }
         ui.homePing.setOnClickListener {
-            if (DataStore.serviceState.connected)
-                io.nekohasekai.sagernet.ui.test.TestSessionClient.startCurrent(
-                    io.nekohasekai.sagernet.bg.test.TestSpec.KIND_URL
-                )
-            else
-                selected?.let {
-                    io.nekohasekai.sagernet.ui.test.TestSessionClient.startProfiles(
-                        io.nekohasekai.sagernet.bg.test.TestSpec.KIND_URL,
-                        listOf(it.id),
-                    )
-                }
+            val profile = selected ?: return@setOnClickListener
+            val client = io.nekohasekai.sagernet.ui.test.TestSessionClient
+            val kind = io.nekohasekai.sagernet.bg.test.TestSpec.KIND_URL
+            val started = if (DataStore.serviceState.connected) client.startCurrent(kind)
+                else client.startProfiles(kind, listOf(profile.id), profile.groupId)
+            if (!started) main?.snackbar(R.string.nw_ping_busy)?.show()
         }
         ui.homeQuota.root.setOnClickListener {
             io.nekohasekai.sagernet.ui.noctwade.ServersSheet.show(this, selectedGroupId)
@@ -131,7 +126,6 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
         character = home
         ui.homePower.spinnable = true
         setupFocus(ui)
-        setupHwidBanner(ui)
         io.nekohasekai.sagernet.ui.noctwade.CharacterHome.styleCard(ui.homeServer)
         io.nekohasekai.sagernet.ui.noctwade.CharacterHome.styleCard(ui.homeQuota.root)
         io.nekohasekai.sagernet.ui.noctwade.CharacterHome.styleHeader(ui.homeHeader.headerMenu, ui.homeHeader.headerAdd)
@@ -304,30 +298,6 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
         if (!characterDialogue) renderState(DataStore.serviceState)
     }
 
-    /**
-     * First start: HWID is off and subscriptions need it. Shown until it is answered (turn on / later), once; the
-     * answer is kept in the theme preferences, which a reinstall does not bring back.
-     */
-    private fun setupHwidBanner(ui: LayoutNoctwadeHomeBinding) {
-        val context = requireContext()
-        val prefs = io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.prefs(context)
-        val show = !DataStore.subSendHwid && !prefs.getBoolean("hwid_banner_done", false)
-        ui.homeHwid.isVisible = show
-        if (!show) return
-        io.nekohasekai.sagernet.ui.noctwade.CharacterHome.styleCard(ui.homeHwid)
-        ui.homeHwidLater.setTextColor(io.nekohasekai.sagernet.ui.noctwade.NoctwadeTheme.muted(context))
-        fun answered(message: Int) {
-            prefs.edit().putBoolean("hwid_banner_done", true).apply()
-            ui.homeHwid.isVisible = false
-            main?.snackbar(message)?.show()
-        }
-        ui.homeHwidEnable.setOnClickListener {
-            DataStore.subSendHwid = true
-            answered(R.string.nw_hwid_enabled)
-        }
-        ui.homeHwidLater.setOnClickListener { answered(R.string.nw_hwid_later_hint) }
-    }
-
     /** A character without her box: the status under the button stays legible over a picture, and clear of the halo. */
     private fun readableStatus(ui: LayoutNoctwadeHomeBinding) {
         val d = resources.displayMetrics.density
@@ -473,6 +443,8 @@ class NoctwadeHomeFragment : ToolbarFragment(R.layout.layout_noctwade_home) {
                 latency > 0 -> getString(R.string.nw_ping, latency)
                 latency == ProxyEntity.LATENCY_CONNECT_ONLY ->
                     getString(R.string.test_panel_band_connect_only)
+                latency == ProxyEntity.LATENCY_INCONCLUSIVE -> getString(R.string.test_unknown)
+                latency == ProxyEntity.LATENCY_STALLED -> getString(R.string.test_stalls)
                 latency < 0 -> getString(R.string.nw_unavailable)
                 else -> getString(R.string.nw_ping_unknown)
             }

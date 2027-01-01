@@ -50,6 +50,90 @@ class Client115Test {
     }
 
     @Test
+    fun activeUrlTestPublishesLatencyForTheExpectedProfile() {
+        val model = io.nekohasekai.sagernet.ui.test.TestSessionModel(
+            io.nekohasekai.sagernet.bg.test.TestSpec.KIND_URL, "", 0L, true,
+        )
+        model.setIds(longArrayOf(17L))
+        model.onStarted(1, 1)
+        model.onUrlResult(17L, 62, "")
+        model.finish(false, io.nekohasekai.sagernet.ui.test.TestFailure.NONE)
+        val state = model.snapshot()
+        assertFalse(state.running)
+        assertEquals(62, state.rows.getValue(17L).latency)
+        assertNull(state.rows[18L])
+    }
+
+    @Test
+    fun orbitMovesContinuouslyAcrossRefreshRatesAndInterruptions() {
+        fun run(hz: Int): Float {
+            val motion = io.nekohasekai.sagernet.widget.noctwade.OrbitMotion()
+            motion.target(false, true)
+            repeat(hz) {
+                val before = motion.spin
+                motion.advance(1_000_000_000L / hz)
+                assertTrue(motion.spin - before in .01f..2.3f)
+            }
+            val angle = motion.spin
+            val displayed = motion.connecting
+            motion.target(true, false)
+            assertEquals(displayed, motion.connecting, 0f)
+            motion.advance(300_000_000L)
+            assertTrue(motion.spin - angle < 5f)
+            assertTrue(motion.mix in .01f..0.5f)
+            repeat(hz * 2) { motion.advance(1_000_000_000L / hz) }
+            assertTrue(motion.settled)
+            assertEquals(1f, motion.mix, 0f)
+            assertEquals(0f, motion.connecting, 0f)
+            return angle
+        }
+        val baseline = run(60)
+        for (hz in listOf(90, 120, 144)) assertEquals(baseline, run(hz), .15f)
+    }
+
+    @Test
+    fun disabledSettingsDimAndRecoverOnRebind() {
+        val controller = Robolectric.buildActivity(Host::class.java).setup()
+        val a = controller.get()
+        val manager = PreferenceManager(a)
+        for (route in listOf(false, true)) {
+            val screen = manager.createPreferenceScreen(a)
+            val items = listOf(androidx.preference.Preference(a), EditTextPreference(a),
+                androidx.preference.DropDownPreference(a).apply {
+                    entries = arrayOf("A", "B")
+                    entryValues = arrayOf("a", "b")
+                }, androidx.preference.SwitchPreferenceCompat(a))
+            for (item in items) {
+                item.title = "Option"
+                item.summary = "Description"
+                item.isPersistent = false
+                screen.addPreference(item)
+            }
+            if (route) NoctwadePreferenceStyle.routeRows(screen) else NoctwadePreferenceStyle.rows(screen)
+            val adapter = PreferenceGroupAdapter(screen)
+            items.forEachIndexed { i, item ->
+                val holder = adapter.onCreateViewHolder(FrameLayout(a), adapter.getItemViewType(i))
+                for (enabled in listOf(false, true, false)) {
+                    item.isEnabled = enabled
+                    adapter.onBindViewHolder(holder, i)
+                    for (id in listOf(android.R.id.title, android.R.id.summary, android.R.id.widget_frame)) {
+                        val view = holder.findViewById(id)!!
+                        assertEquals(enabled, view.isEnabled)
+                        var alpha = view.alpha
+                        var parent = view.parent
+                        while (parent is android.view.View) {
+                            alpha *= parent.alpha
+                            parent = parent.parent
+                        }
+                        if (enabled) assertEquals(1f, alpha, .01f) else assertTrue("dim $i $id: $alpha", alpha in .4f..0.7f)
+                    }
+                }
+            }
+        }
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun searchFindsDnsAndClientRoutingAndUsesAllQueryWords() {
         val controller = Robolectric.buildActivity(Host::class.java).setup()
         val a = controller.get()
@@ -171,7 +255,16 @@ class Client115Test {
             .build()
         assertEquals(R.drawable.nw_lake_status, card.smallIcon.resId)
         assertNull(card.getLargeIcon())
-        assertEquals(R.mipmap.ic_moonlake, app.applicationInfo.icon)
+        assertEquals(R.drawable.nw_package_lake, app.applicationInfo.icon)
+        // Robolectric's getApplicationIcon() only reads a fake map. Decode the resource Android will load.
+        val icon = app.getDrawable(app.applicationInfo.icon) as android.graphics.drawable.BitmapDrawable
+        assertEquals(288, icon.bitmap.width)
+        assertEquals(0, android.graphics.Color.alpha(icon.bitmap.getPixel(0, 0)))
+        for (service in listOf("CoreService", "VpnService", "ProxyService", "RootTunService")) {
+            val component = android.content.ComponentName(app, "io.nekohasekai.sagernet.bg.$service")
+            assertEquals(app.applicationInfo.icon, app.packageManager.getServiceInfo(component, 0).icon)
+        }
+        assertFalse(AppIconTable.all.any { it.key == "classic" })
     }
 
     @Test

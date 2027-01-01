@@ -825,6 +825,10 @@ class TestPanelController(
     }
 
     private fun currentSummary(s: TestUiState): String {
+        if (s.kind == TestSpec.KIND_URL) {
+            val result = s.rows.values.firstOrNull { it.phase == RowPhase.DONE && it.latency != 0 }
+            if (result != null) return TestFormat.latency(context, result.latency)
+        }
         val row = s.rows.values.firstOrNull { it.ok || it.failed }
             ?: return context.getString(R.string.test_panel_stage_cancelled)
         if (row.failed) return context.getString(R.string.test_panel_current_unavailable, row.error)

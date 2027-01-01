@@ -88,10 +88,10 @@
     <string name="nw_focus_show">Показать интерфейс</string>
     <string name="nw_home_screen">Главный экран</string>
     <string name="nw_focus_setting">Кнопка «Скрыть интерфейс» на главной</string>
-    <string name="nw_hwid_title">HWID выключен</string>
-    <string name="nw_hwid_text">Для подписок его надо включить: без HWID некоторые провайдеры не выдают серверы. Включить сейчас?</string>
-    <string name="nw_hwid_enable">Включить</string>
-    <string name="nw_hwid_later">Позже</string>
-    <string name="nw_hwid_enabled">HWID включён. Выключить можно в Настройки › Подписки</string>
-    <string name="nw_hwid_later_hint">Включить HWID можно в Настройки › Подписки</string>
+    <string name="nw_hwid_title">Включить HWID?</string>
+    <string name="nw_hwid_reason">Некоторые провайдеры привязывают подписку к устройству. Без HWID они могут не выдать список серверов.</string>
+    <string name="nw_hwid_info">При загрузке и обновлении подписок провайдер получит идентификатор устройства, его модель и версию Android.</string>
+    <string name="nw_hwid_settings">Настройки → Подписки → HWID</string>
+    <string name="nw_hwid_enable">Включить HWID</string>
+    <string name="nw_hwid_skip">Продолжить без HWID</string>
 </resources>

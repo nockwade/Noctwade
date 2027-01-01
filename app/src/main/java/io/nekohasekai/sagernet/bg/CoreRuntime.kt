@@ -3,6 +3,7 @@ package io.nekohasekai.sagernet.bg
 import android.app.Application
 import go.Seq
 import io.nekohasekai.sagernet.BuildConfig
+import io.nekohasekai.sagernet.bg.proto.CoreConfig
 import io.nekohasekai.sagernet.bg.test.TestEngine
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.throneproj.mobile.Instance
@@ -24,15 +25,15 @@ object CoreRuntime {
     val platform: NativeInterface by lazy { NativeInterface() }
 
     /** The started main instance and the profile it runs, from box start to close (test-current). */
-    class RunningCore(val instance: Instance, val profileId: Long, val routeRules: RunningRouteRules? = null)
+    class RunningCore(val instance: Instance, val profileId: Long, val core: CoreConfig, val routeRules: RunningRouteRules? = null)
 
     @Volatile
     var running: RunningCore? = null
         private set
 
     @Synchronized
-    fun attachRunning(instance: Instance, profileId: Long, routeRules: RunningRouteRules? = null) {
-        running = RunningCore(instance, profileId, routeRules)
+    fun attachRunning(instance: Instance, profileId: Long, core: CoreConfig, routeRules: RunningRouteRules? = null) {
+        running = RunningCore(instance, profileId, core, routeRules)
     }
 
     fun detachRunning(instance: Instance) {

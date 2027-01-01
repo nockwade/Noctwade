@@ -89,10 +89,10 @@
     <string name="nw_focus_show">Show the interface</string>
     <string name="nw_home_screen">Home screen</string>
     <string name="nw_focus_setting">“Hide interface” button on Home</string>
-    <string name="nw_hwid_title">HWID is off</string>
-    <string name="nw_hwid_text">Subscriptions need it: without HWID some providers do not give you servers. Turn it on now?</string>
-    <string name="nw_hwid_enable">Turn on</string>
-    <string name="nw_hwid_later">Later</string>
-    <string name="nw_hwid_enabled">HWID is on. You can switch it off in Settings › Subscriptions</string>
-    <string name="nw_hwid_later_hint">You can turn HWID on in Settings › Subscriptions</string>
+    <string name="nw_hwid_title">Enable HWID?</string>
+    <string name="nw_hwid_reason">Some providers link your subscription to a device. Without HWID, they may not return a list of servers.</string>
+    <string name="nw_hwid_info">When you fetch or refresh subscriptions, the provider receives your device ID, model and Android version.</string>
+    <string name="nw_hwid_settings">Settings → Subscriptions → HWID</string>
+    <string name="nw_hwid_enable">Enable HWID</string>
+    <string name="nw_hwid_skip">Continue without HWID</string>
 </resources>
